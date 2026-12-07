@@ -39,6 +39,7 @@ const newCode=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toS
 const log=(b,action,detail)=>b.set(D('audit',nowId()),{actor:uid(),action,detail,created_at:stamp()});
 const M=(id)=>D('channels',currentChannel,'messages',id);
 const handlers={
+ async save_leader({generation,name,note}){const p=await own();if(p?.role!=='root'||p?.status!=='approved')throw Error('ROOT 전용 기능');if(![1,2,3,4].includes(generation)||typeof name!=='string'||!name.trim()||name.trim().length>80||typeof note!=='string'||note.length>200)throw Error('기록을 확인하세요');await setDoc(D(generation===2?'classified':'leaders',generation),{generation,name:name.trim(),note:note.trim()});},
  async redeem({code}){const k=await digest(code);await runTransaction(db,async t=>{const i=await t.get(D('invites',k));if(!i.exists()||i.data().remaining<=0||i.data().expires_at.toMillis()<=Date.now())throw Error('유효하지 않은 초대 코드');t.update(i.ref,{remaining:i.data().remaining-1,last_used_by:uid()});t.update(P(uid()),{status:'approved',invite_id:k})})},
  async create_invite({label,uses,hours}){const token=newCode(),k=await digest(token);await setDoc(D('invites',k),{label,remaining:uses,expires_at:Timestamp.fromMillis(Date.now()+hours*3600000),created_at:stamp(),last_used_by:''});return token},
  async list_invites(){return all(C('invites'))},
