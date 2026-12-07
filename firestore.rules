@@ -40,7 +40,7 @@ service cloud.firestore {
   match /invites/{k} {
    allow get: if root() || (signed() && me().status=='pending' && me().role=='member');
    allow list: if root();
-   allow create: if root() && k.matches('[a-f0-9]{64}') && request.resource.data.keys().hasOnly(['label','remaining','expires_at','created_at','last_used_by']) && str(request.resource.data.label,80) && request.resource.data.remaining is int && request.resource.data.remaining>0 && request.resource.data.remaining<=100 && request.resource.data.expires_at>request.time && request.resource.data.expires_at<=request.time+duration.value(721,'h') && request.resource.data.created_at==request.time && request.resource.data.last_used_by=='';
+   allow create: if root() && k.matches('[a-f0-9]{64}') && request.resource.data.keys().hasOnly(['label','remaining','expires_at','created_at','last_used_by']) && str(request.resource.data.label,80) && request.resource.data.remaining is int && request.resource.data.remaining>0 && request.resource.data.remaining<=100 && request.resource.data.expires_at>request.time && request.resource.data.expires_at<=request.time+duration.value(2595600,'s') && request.resource.data.created_at==request.time && request.resource.data.last_used_by=='';
    allow update: if (root() && changed(['remaining']) && request.resource.data.remaining==0) || (signed() && me().status=='pending' && me().role=='member' && resource.data.remaining>0 && resource.data.expires_at>request.time && changed(['remaining','last_used_by']) && request.resource.data.remaining==resource.data.remaining-1 && request.resource.data.last_used_by==uid() && getAfter(profile(uid())).data.status=='approved' && getAfter(profile(uid())).data.invite_id==k);
   }
   match /channels/{c}/messages/{m} {
