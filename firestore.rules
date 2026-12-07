@@ -13,7 +13,7 @@ service cloud.firestore {
   function channel(c){return active() && (c in ['1','2','3','4','5'] || (c == '6' && admin()));}
   function changed(keys){return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);}
   function str(v,n){return v is string && v.size() <= n;}
-  function day(){return int((request.time.toMillis()+32400000)/86400000);}
+  function day(){return int((request.time.toMillis() + 32400000) / 86400000);}
   function dayKey(){return uid()+'_'+string(day());}
   function invite(k){return /databases/$(database)/documents/invites/$(k);}
   function logpath(k){return /databases/$(database)/documents/point_log/$(k);}
