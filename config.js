@@ -1,4 +1,1 @@
-window.MIMS_CONFIG = {
-    url: "https://dqgsefungjqhgqbtepcr.supabase.co",
-    key: "sb_publishable_3v_QSnxVYukQumrf-L6ChA_DczLh6f9"
-};
+window.MIMS_CONFIG = {apiKey:"AIzaSyDms2tk_RuVMG281d0OwZItnT6VzmqUu9E",authDomain:"mims-e0e04.firebaseapp.com",projectId:"mims-e0e04",storageBucket:"mims-e0e04.firebasestorage.app",messagingSenderId:"967596196977",appId:"1:967596196977:web:1843de7af92e44360a47d0",measurementId:"G-B8Q7Y75VEP"};
