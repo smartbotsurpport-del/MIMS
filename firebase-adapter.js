@@ -1,0 +1,73 @@
+/* Firebase adapter for MIMS V3; no privileged credentials. */
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
+import {getAuth,onAuthStateChanged,createUserWithEmailAndPassword,signInWithEmailAndPassword,sendPasswordResetEmail,signOut,updateProfile,sendEmailVerification} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
+import {getFirestore,collection,doc,getDocFromServer,getDocsFromServer,query,where,limit,setDoc,updateDoc,deleteDoc,runTransaction,writeBatch,serverTimestamp,Timestamp,onSnapshot} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
+const app=initializeApp(window.MIMS_CONFIG), auth=getAuth(app), db=getFirestore(app);
+await auth.authStateReady();
+const D=(...p)=>doc(db,...p.map(String)), C=(...p)=>collection(db,...p.map(String)), uid=()=>auth.currentUser.uid, P=u=>D('profiles',u), stamp=serverTimestamp, date=v=>Timestamp.fromDate(new Date(v)), nowId=()=>Date.now()*1000+crypto.getRandomValues(new Uint32Array(1))[0]%1000, day=()=>Math.floor((Date.now()+32400000)/86400000);
+let currentChannel=1;
+const wrap=async f=>{try{return {data:await f(),error:null}}catch(error){return {data:null,error}}};
+const get=async ref=>{const s=await getDocFromServer(ref);return s.exists()?s.data():null};
+const own=()=>get(P(uid()));
+const isAdmin=p=>p?.status==='approved'&&['admin','root'].includes(p.role);
+const convert=v=>v instanceof Timestamp?v.toDate().toISOString():Array.isArray(v)?v.map(convert):v&&typeof v==='object'?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,convert(x)])):v;
+const all=async(ref,...constraints)=>(await getDocsFromServer(query(ref,...constraints))).docs.map(s=>convert({...s.data(),id:s.data().id??s.id}));
+const channels=[{id:1,name:'전체 채팅'},{id:2,name:'자유 대화'},{id:3,name:'회의'},{id:4,name:'프로젝트'},{id:5,name:'아이디어 연구소'},{id:6,name:'관리자 전용',restricted:true}];
+async function ensureProfile(nickname){if(!await get(P(uid())))await setDoc(P(uid()),{id:uid(),nickname:(nickname||auth.currentUser.displayName||'신규 회원').trim().slice(0,30)||'신규 회원',role:'member',status:'pending',points:0,last_day:-1,joined_at:stamp()});}
+async function read(table,filters){
+ const eq=k=>filters.find(f=>f[0]===k&&f[1]==='eq')?.[2];
+ const p=await own(), admin=isAdmin(p);
+ if(table==='profiles'){if(eq('id')){const v=await get(P(eq('id')));return v?[convert(v)]:[]}return all(C('profiles'),...(admin?[]:[where('status','==','approved')]));}
+ if(table==='settings'){const v=await get(D('settings','main'));return [v||{maintenance:false}]}
+ if(table==='channels')return channels.filter(c=>!c.restricted||admin);
+ if(table==='leaders'){const ids=eq('generation')?[eq('generation')]:[1,3,4];return (await Promise.all(ids.filter(i=>i!==2||admin).map(async i=>{const v=await get(D(i===2?'classified':'leaders',i));return v?{generation:i,...convert(v)}:null}))).filter(Boolean)}
+ if(table==='messages'){const ids=eq('channel_id')?[eq('channel_id')]:channels.filter(c=>!c.restricted||admin).map(c=>c.id);if(eq('channel_id'))currentChannel=eq('channel_id');return (await Promise.all(ids.map(i=>all(C('channels',i,'messages'))))).flat()}
+ if(table==='reactions')return all(C('channels',currentChannel,'reactions'));
+ if(table==='posts'){const kind=eq('kind');let list=await all(C('posts'));if(kind==='suggestion')list=list.concat(await all(C('private_posts'),...(admin?[]:[where('author','==',uid())])));return list;}
+ if(table==='point_log')return all(C('point_log'),...(admin?[]:[where('target','==',uid())]));
+ if(table==='attendance')return (await all(C('attendance'))).map(v=>({...v,day:new Date(v.dayIndex*86400000).toISOString().slice(0,10)}));
+ return all(C(table));
+}
+class Q{
+ constructor(table,opts){this.table=table;this.opts=opts;this.filters=[];this.sort=null;this.n=Infinity;}
+ eq(k,v){this.filters.push([k,'eq',v]);return this} neq(k,v){this.filters.push([k,'neq',v]);return this} gt(k,v){this.filters.push([k,'gt',v]);return this} gte(k,v){this.filters.push([k,'gte',v]);return this} order(k,opt={}){this.sort=[k,opt.ascending!==false];return this} limit(n){this.n=n;return this}
+ async run(){try{let data=await read(this.table,this.filters);for(const [k,op,v] of this.filters)data=data.filter(x=>op==='eq'?x[k]===v:op==='neq'?x[k]!==v:op==='gt'?x[k]>v:x[k]>=v);if(this.sort){const [k,asc]=this.sort;data.sort((a,b)=>(a[k]>b[k]?1:a[k]<b[k]?-1:0)*(asc?1:-1))}const count=data.length;return {data:this.opts?.head?null:data.slice(0,this.n),count,error:null}}catch(error){return {data:null,error}}}
+ then(resolve,reject){return this.run().then(resolve,reject)}
+}
+const digest=async code=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(code.trim()))),b=>b.toString(16).padStart(2,'0')).join('');
+const newCode=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+const log=(b,action,detail)=>b.set(D('audit',nowId()),{actor:uid(),action,detail,created_at:stamp()});
+const M=(id)=>D('channels',currentChannel,'messages',id);
+const handlers={
+ async redeem({code}){const k=await digest(code);await runTransaction(db,async t=>{const i=await t.get(D('invites',k));if(!i.exists()||i.data().remaining<=0||i.data().expires_at.toMillis()<=Date.now())throw Error('유효하지 않은 초대 코드');t.update(i.ref,{remaining:i.data().remaining-1,last_used_by:uid()});t.update(P(uid()),{status:'approved',invite_id:k})})},
+ async create_invite({label,uses,hours}){const token=newCode(),k=await digest(token);await setDoc(D('invites',k),{label,remaining:uses,expires_at:Timestamp.fromMillis(Date.now()+hours*3600000),created_at:stamp(),last_used_by:''});return token},
+ async list_invites(){return all(C('invites'))},
+ async revoke_invite({iid}){await updateDoc(D('invites',iid),{remaining:0})},
+ async manage_user({target,new_role,new_status}){const b=writeBatch(db);b.update(P(target),{role:new_role,status:new_status});log(b,'permission',target+' → '+new_role+'/'+new_status);await b.commit()},
+ async set_maintenance({enabled}){await setDoc(D('settings','main'),{maintenance:enabled})},
+ async send_message({cid,content,reply}){const id=nowId();await setDoc(D('channels',cid,'messages',id),{id,channel_id:cid,author:uid(),body:content.trim(),reply_to:reply||null,created_at:stamp(),edited_at:null})},
+ async change_message({mid,content,remove}){if(remove)await deleteDoc(M(mid));else await updateDoc(M(mid),{body:content.trim(),edited_at:stamp()})},
+ async react({mid,symbol}){const ref=D('channels',currentChannel,'reactions',mid+'_'+uid()+'_'+symbol);await runTransaction(db,async t=>{const d=await t.get(ref);if(d.exists())t.delete(ref);else t.set(ref,{message_id:mid,user_id:uid(),emoji:symbol})})},
+ async check_in(){const k=uid()+'_'+day();await runTransaction(db,async t=>{const p=(await t.get(P(uid()))).data();if(p.last_day>=day())throw Error('이미 출석했습니다');t.update(P(uid()),{points:p.points+10,last_day:day()});t.set(D('attendance',k),{user_id:uid(),dayIndex:day(),created_at:stamp()});t.set(D('point_log',k),{target:uid(),actor:uid(),delta:10,reason:'출석',created_at:stamp()})})},
+ async adjust_points({target,amount,reason}){await runTransaction(db,async t=>{const p=(await t.get(P(target))).data();t.update(P(target),{points:p.points+amount});t.set(D('point_log',nowId()),{target,actor:uid(),delta:amount,reason,created_at:stamp()});log(t,'points',target+' / '+amount)})},
+ async add_post({category,heading,content,hidden,schedule}){const id=nowId(),priv=category==='suggestion'&&!!hidden;await setDoc(D(priv?'private_posts':'posts',id),{id,kind:category,title:heading,body:content,author:uid(),status:'open',private:priv,answer:'',event_at:schedule?date(schedule):null,created_at:stamp()})},
+ async update_post({pid,next_status,response,remove}){let ref=D('posts',pid);if(!await get(ref))ref=D('private_posts',pid);if(remove)await deleteDoc(ref);else await updateDoc(ref,isAdmin(await own())?{status:next_status,answer:response}:{status:next_status})},
+ async add_poll({heading,choices,deadline}){const id=nowId();await setDoc(D('polls',id),{id,title:heading,options:choices,closes_at:date(deadline),author:uid(),created_at:stamp(),totals:Object.fromEntries(choices.map((_,i)=>[String(i+1),0]))})},
+ async cast_vote({pid,selected}){const ref=D('polls',pid), v=D('polls',pid,'votes',uid()), key=String(selected);await runTransaction(db,async t=>{const p=(await t.get(ref)).data(), old=await t.get(v);if(old.exists())throw Error('이미 투표했습니다');t.update(ref,{totals:{...p.totals,[key]:p.totals[key]+1}});t.set(v,{choice:key})})},
+ async poll_results({pid}){const [p,v]=await Promise.all([get(D('polls',pid)),get(D('polls',pid,'votes',uid()))]);return Object.entries(p.totals).map(([k,total])=>({choice:Number(k),total,mine:v?.choice===k}))}
+};
+window.MIMS_FIREBASE={
+ from:table=>({select:(_,opts)=>new Q(table,opts)}),
+ rpc:(fn,args)=>wrap(()=>handlers[fn](args||{})),
+ auth:{
+  getSession:async()=>({data:{session:auth.currentUser?{user:{id:uid(),email:auth.currentUser.email}}:null}}),
+  signUp:({email,password,options})=>wrap(async()=>{const c=await createUserWithEmailAndPassword(auth,email,password);await updateProfile(c.user,{displayName:options?.data?.nickname||'신규 회원'});await ensureProfile(options?.data?.nickname);await sendEmailVerification(c.user).catch(()=>{});await signOut(auth);return c.user}),
+  signInWithPassword:({email,password})=>wrap(async()=>{const c=await signInWithEmailAndPassword(auth,email,password);await ensureProfile();return c.user}),
+  resetPasswordForEmail:email=>wrap(()=>sendPasswordResetEmail(auth,email)),
+  signOut:()=>wrap(()=>signOut(auth)),
+  onAuthStateChange:fn=>onAuthStateChanged(auth,u=>{if(!u)fn('SIGNED_OUT')})
+ },
+ channel:()=>({on(_type,_filter,callback){this.callback=callback;return this},subscribe(){let unsub=null,last=null;const timer=setInterval(()=>{if(last===currentChannel)return;last=currentChannel;unsub?.();unsub=onSnapshot(C('channels',last,'messages'),()=>this.callback?.(),()=>{});},500);this.close=()=>{clearInterval(timer);unsub?.()};return this}}),
+ removeChannel:async c=>c.close?.(),
+ ensureProfile
+};
