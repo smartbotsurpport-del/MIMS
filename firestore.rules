@@ -1,0 +1,98 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function signed(){return request.auth != null;}
+  function uid(){return request.auth.uid;}
+  function profile(u){return /databases/$(database)/documents/profiles/$(u);}
+  function me(){return get(profile(uid())).data;}
+  function approved(){return signed() && me().status == 'approved';}
+  function root(){return approved() && me().role == 'root';}
+  function admin(){return approved() && me().role in ['root','admin'];}
+  function settings(){return /databases/$(database)/documents/settings/main;}
+  function active(){return approved() && (root() || !exists(settings()) || get(settings()).data.maintenance == false);}
+  function channel(c){return active() && (c in ['1','2','3','4','5'] || (c == '6' && admin()));}
+  function changed(keys){return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);}
+  function str(v,n){return v is string && v.size() <= n;}
+  function day(){return int((request.time.toMillis()+32400000)/86400000);}
+  function dayKey(){return uid()+'_'+string(day());}
+  function invite(k){return /databases/$(database)/documents/invites/$(k);}
+  function logpath(k){return /databases/$(database)/documents/point_log/$(k);}
+  function attendpath(){return /databases/$(database)/documents/attendance/$(dayKey());}
+  function validProfile(d){return d.keys().hasOnly(['id','nickname','role','status','points','joined_at','last_day','invite_id']) && d.id is string && str(d.nickname,30) && d.nickname.size()>0 && d.role in ['member','admin','root'] && d.status in ['pending','approved','suspended'] && d.points is int && d.last_day is int;}
+  function redeem(){let k=request.resource.data.invite_id;return resource.data.status=='pending' && resource.data.role=='member' && changed(['status','invite_id']) && request.resource.data.status=='approved' && k is string && exists(invite(k)) && get(invite(k)).data.remaining>0 && get(invite(k)).data.expires_at>request.time && getAfter(invite(k)).data.remaining==get(invite(k)).data.remaining-1 && getAfter(invite(k)).data.last_used_by==uid();}
+  match /profiles/{u} {
+   allow get: if signed() && (uid()==u || (active() && (admin() || resource.data.status=='approved')));
+   allow list: if active() && (admin() || resource.data.status=='approved');
+   allow create: if signed() && u==uid() && validProfile(request.resource.data) && request.resource.data.id==u && request.resource.data.role=='member' && request.resource.data.status=='pending' && request.resource.data.points==0 && request.resource.data.last_day==-1 && request.resource.data.joined_at==request.time && !request.resource.data.keys().hasAny(['invite_id']);
+   allow update: if signed() && validProfile(request.resource.data) && (
+    (root() && u!=uid() && resource.data.role!='root' && changed(['role','status']) && request.resource.data.role in ['member','admin'])
+    || (active() && admin() && resource.data.status=='approved' && changed(['points']) && request.resource.data.points-resource.data.points<=10000 && request.resource.data.points-resource.data.points>=-10000)
+    || (u==uid() && redeem())
+    || (active() && u==uid() && changed(['points','last_day']) && resource.data.last_day<day() && request.resource.data.last_day==day() && request.resource.data.points==resource.data.points+10 && !exists(attendpath()) && getAfter(attendpath()).data.user_id==uid())
+   );
+  }
+  match /settings/{k} {
+   allow get: if signed() && k=='main';
+   allow create,update: if root() && k=='main' && request.resource.data.keys().hasOnly(['maintenance']) && request.resource.data.maintenance is bool;
+  }
+  match /leaders/{k} {allow get: if active() && k in ['1','3','4']; allow write: if root() && k in ['1','3','4'];}
+  match /classified/{k} {allow get: if active() && admin() && k=='2'; allow write: if root() && k=='2';}
+  match /invites/{k} {
+   allow get: if root() || (signed() && me().status=='pending' && me().role=='member');
+   allow list: if root();
+   allow create: if root() && k.matches('[a-f0-9]{64}') && request.resource.data.keys().hasOnly(['label','remaining','expires_at','created_at','last_used_by']) && str(request.resource.data.label,80) && request.resource.data.remaining is int && request.resource.data.remaining>0 && request.resource.data.remaining<=100 && request.resource.data.expires_at>request.time && request.resource.data.expires_at<=request.time+duration.value(721,'h') && request.resource.data.created_at==request.time && request.resource.data.last_used_by=='';
+   allow update: if (root() && changed(['remaining']) && request.resource.data.remaining==0) || (signed() && me().status=='pending' && me().role=='member' && resource.data.remaining>0 && resource.data.expires_at>request.time && changed(['remaining','last_used_by']) && request.resource.data.remaining==resource.data.remaining-1 && request.resource.data.last_used_by==uid() && getAfter(profile(uid())).data.status=='approved' && getAfter(profile(uid())).data.invite_id==k);
+  }
+  match /channels/{c}/messages/{m} {
+   allow read: if channel(c);
+   allow create: if channel(c) && request.resource.data.keys().hasOnly(['id','channel_id','author','body','reply_to','created_at','edited_at']) && request.resource.data.author==uid() && string(request.resource.data.id)==m && string(request.resource.data.channel_id)==c && request.resource.data.id is int && str(request.resource.data.body,2000) && request.resource.data.body.size()>0 && request.resource.data.created_at==request.time && request.resource.data.edited_at==null && (request.resource.data.reply_to==null || exists(/databases/$(database)/documents/channels/$(c)/messages/$(string(request.resource.data.reply_to))));
+   allow update: if channel(c) && resource.data.author==uid() && changed(['body','edited_at']) && str(request.resource.data.body,2000) && request.resource.data.body.size()>0 && request.resource.data.edited_at==request.time;
+   allow delete: if channel(c) && (resource.data.author==uid() || admin());
+  }
+  match /channels/{c}/reactions/{k} {
+   allow read: if channel(c);
+   allow create: if channel(c) && request.resource.data.keys().hasOnly(['message_id','user_id','emoji']) && request.resource.data.user_id==uid() && request.resource.data.emoji in ['👍','❤️','😂','🔥','👀'] && k==string(request.resource.data.message_id)+'_'+uid()+'_'+request.resource.data.emoji && exists(/databases/$(database)/documents/channels/$(c)/messages/$(string(request.resource.data.message_id)));
+   allow delete: if channel(c) && resource.data.user_id==uid();
+  }
+  match /attendance/{k} {
+   allow read: if active();
+   allow create: if active() && k==dayKey() && request.resource.data.keys().hasOnly(['user_id','dayIndex','created_at']) && request.resource.data.user_id==uid() && request.resource.data.dayIndex==day() && request.resource.data.created_at==request.time && me().last_day<day() && getAfter(profile(uid())).data.last_day==day() && getAfter(profile(uid())).data.points==me().points+10;
+  }
+  match /point_log/{k} {
+   allow read: if active() && (admin() || resource.data.target==uid());
+   allow create: if active() && request.resource.data.actor==uid() && request.resource.data.created_at==request.time && request.resource.data.delta is int && str(request.resource.data.reason,200) && ((admin() && request.resource.data.delta>=-10000 && request.resource.data.delta<=10000) || (k==dayKey() && request.resource.data.target==uid() && request.resource.data.delta==10 && request.resource.data.reason=='출석' && me().last_day<day() && getAfter(profile(uid())).data.last_day==day() && getAfter(attendpath()).data.user_id==uid()));
+  }
+  match /audit/{k} {
+   allow read: if active() && admin();
+   allow create: if active() && admin() && request.resource.data.actor==uid() && request.resource.data.created_at==request.time && str(request.resource.data.action,80) && str(request.resource.data.detail,1000);
+  }
+  function postValid(d){return d.keys().hasOnly(['id','kind','title','body','author','status','private','answer','event_at','created_at']) && d.kind in ['notice','suggestion','event','project','idea'] && str(d.title,120) && d.title.size()>0 && str(d.body,4000) && str(d.answer,4000) && d.status in ['open','doing','done'] && d.private is bool;}
+  function postCreate(k){return active() && postValid(request.resource.data) && string(request.resource.data.id)==k && request.resource.data.author==uid() && request.resource.data.created_at==request.time && request.resource.data.status=='open' && request.resource.data.answer=='' && (!(request.resource.data.kind in ['notice','event']) || admin());}
+  function postEdit(){return active() && postValid(request.resource.data) && ((admin() && changed(['status','answer'])) || (resource.data.author==uid() && resource.data.kind in ['project','idea'] && changed(['status'])));}
+  function postDelete(){return active() && (admin() || (resource.data.author==uid() && resource.data.kind in ['project','idea']));}
+  match /posts/{k} {
+   allow read: if active();
+   allow create: if postCreate(k) && request.resource.data.private==false;
+   allow update: if postEdit();
+   allow delete: if postDelete();
+  }
+  match /private_posts/{k} {
+   allow read: if active() && (admin() || resource.data.author==uid());
+   allow create: if postCreate(k) && request.resource.data.private==true && request.resource.data.kind=='suggestion';
+   allow update: if postEdit();
+   allow delete: if postDelete();
+  }
+  function pollpath(p){return /databases/$(database)/documents/polls/$(p);}
+  function votePath(p){return /databases/$(database)/documents/polls/$(p)/votes/$(uid());}
+  function voteChange(p){let choice=getAfter(votePath(p)).data.choice;return !exists(votePath(p)) && resource.data.closes_at>request.time && choice is string && resource.data.totals.keys().hasAny([choice]) && changed(['totals']) && request.resource.data.totals.diff(resource.data.totals).affectedKeys().hasOnly([choice]) && request.resource.data.totals[choice]==resource.data.totals[choice]+1;}
+  match /polls/{p} {
+   allow read: if active();
+   allow create: if active() && admin() && request.resource.data.author==uid() && request.resource.data.created_at==request.time && string(request.resource.data.id)==p && str(request.resource.data.title,120) && request.resource.data.options is list && request.resource.data.options.size()>=2 && request.resource.data.options.size()<=8 && request.resource.data.closes_at>request.time && request.resource.data.totals is map && request.resource.data.totals.keys().size()==request.resource.data.options.size() && request.resource.data.totals.values().hasOnly([0]);
+   allow update: if active() && voteChange(p);
+   match /votes/{u} {
+    allow get: if active() && u==uid();
+    allow create: if active() && u==uid() && request.resource.data.keys().hasOnly(['choice']) && request.resource.data.choice is string && get(pollpath(p)).data.closes_at>request.time && get(pollpath(p)).data.totals.keys().hasAny([request.resource.data.choice]) && getAfter(pollpath(p)).data.totals[request.resource.data.choice]==get(pollpath(p)).data.totals[request.resource.data.choice]+1;
+   }
+  }
+ }
+}
