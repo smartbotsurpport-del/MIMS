@@ -42,6 +42,17 @@ service cloud.firestore {
    allow delete: if active() && admin();
   }
 
+  // V7 AI configuration backup: encrypted API keys only, no member access.
+  match /ai_config/{k} {
+   allow get: if active() && admin() && k=='openrouter';
+   allow create,update: if active() && admin() && k=='openrouter'
+    && request.resource.data.keys().hasOnly(['version','model','models','encrypted'])
+    && request.resource.data.version==7
+    && str(request.resource.data.model,150)
+    && request.resource.data.models is list && request.resource.data.models.size()<=12
+    && str(request.resource.data.encrypted,30000);
+   allow delete: if active() && admin() && k=='openrouter';
+  }
   match /profiles/{u} {
    allow get: if signed() && (uid()==u || (active() && (admin() || resource.data.status=='approved')));
    allow list: if active() && (admin() || resource.data.status=='approved');
