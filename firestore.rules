@@ -65,11 +65,34 @@ service cloud.firestore {
    allow create: if root() && k.matches('[a-f0-9]{64}') && request.resource.data.keys().hasOnly(['label','remaining','expires_at','created_at','last_used_by']) && str(request.resource.data.label,80) && request.resource.data.remaining is int && request.resource.data.remaining>0 && request.resource.data.remaining<=100 && request.resource.data.expires_at>request.time && request.resource.data.expires_at<=request.time+duration.value(2595600,'s') && request.resource.data.created_at==request.time && request.resource.data.last_used_by=='';
    allow update: if (root() && changed(['remaining']) && request.resource.data.remaining==0) || (signed() && me().status=='pending' && me().role=='member' && resource.data.remaining>0 && resource.data.expires_at>request.time && changed(['remaining','last_used_by']) && request.resource.data.remaining==resource.data.remaining-1 && request.resource.data.last_used_by==uid() && getAfter(profile(uid())).data.status=='approved' && getAfter(profile(uid())).data.invite_id==k);
   }
+  // V6.1: bounded JPEG Base64; separate payloads keep list queries small.
+  function imageData(v){return v is string && v.size() <= 220000 && v.matches('data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}');}
+  function messagePath(c,m){return /databases/$(database)/documents/channels/$(c)/messages/$(m);}
+  function mediaPath(c,m){return /databases/$(database)/documents/channels/$(c)/media/$(m);}
+  match /leader_media/{k} {
+   allow get: if active() && (k in ['1','3','4'] || (k=='2' && admin()));
+   allow create,update: if root() && k in ['1','2','3','4']
+    && request.resource.data.keys().hasOnly(['data','updated_by','updated_at'])
+    && imageData(request.resource.data.data) && request.resource.data.updated_by==uid()
+    && request.resource.data.updated_at==request.time;
+   allow delete: if root() && k in ['1','2','3','4'];
+  }
+  match /channels/{c}/media/{m} {
+   allow get: if channel(c) && exists(messagePath(c,m)) && get(messagePath(c,m)).data.get('has_image',false)==true;
+   allow create: if channel(c) && !exists(messagePath(c,m))
+    && getAfter(messagePath(c,m)).data.get('has_image',false)==true
+    && getAfter(messagePath(c,m)).data.author==uid()
+    && request.resource.data.keys().hasOnly(['data','author','created_at'])
+    && imageData(request.resource.data.data) && request.resource.data.author==uid()
+    && request.resource.data.created_at==request.time;
+   allow delete: if channel(c) && (resource.data.author==uid() || admin())
+    && !existsAfter(messagePath(c,m));
+  }
   match /channels/{c}/messages/{m} {
    allow read: if channel(c);
-   allow create: if channel(c) && request.resource.data.keys().hasOnly(['id','channel_id','author','body','reply_to','created_at','edited_at']) && request.resource.data.author==uid() && string(request.resource.data.id)==m && string(request.resource.data.channel_id)==c && request.resource.data.id is int && str(request.resource.data.body,2000) && request.resource.data.body.size()>0 && request.resource.data.created_at==request.time && request.resource.data.edited_at==null && (request.resource.data.reply_to==null || exists(/databases/$(database)/documents/channels/$(c)/messages/$(string(request.resource.data.reply_to))));
-   allow update: if channel(c) && resource.data.author==uid() && changed(['body','edited_at']) && str(request.resource.data.body,2000) && request.resource.data.body.size()>0 && request.resource.data.edited_at==request.time;
-   allow delete: if channel(c) && (resource.data.author==uid() || admin());
+   allow create: if channel(c) && request.resource.data.keys().hasOnly(['id','channel_id','author','body','reply_to','created_at','edited_at','has_image']) && request.resource.data.author==uid() && string(request.resource.data.id)==m && string(request.resource.data.channel_id)==c && request.resource.data.id is int && str(request.resource.data.body,2000) && (request.resource.data.body.size()>0 || request.resource.data.get('has_image',false)==true) && (!request.resource.data.keys().hasAny(['has_image']) || (request.resource.data.has_image==true && getAfter(mediaPath(c,m)).data.author==uid())) && request.resource.data.created_at==request.time && request.resource.data.edited_at==null && (request.resource.data.reply_to==null || exists(/databases/$(database)/documents/channels/$(c)/messages/$(string(request.resource.data.reply_to))));
+   allow update: if channel(c) && resource.data.author==uid() && changed(['body','edited_at']) && str(request.resource.data.body,2000) && (request.resource.data.body.size()>0 || resource.data.get('has_image',false)==true) && request.resource.data.edited_at==request.time;
+   allow delete: if channel(c) && (resource.data.author==uid() || admin()) && (!resource.data.get('has_image',false) || !existsAfter(mediaPath(c,m)));
   }
   match /channels/{c}/reactions/{k} {
    allow read: if channel(c);
