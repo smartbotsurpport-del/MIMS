@@ -1,7 +1,7 @@
 /* Firebase adapter for MIMS V3; no privileged credentials. */
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import {getAuth,onAuthStateChanged,createUserWithEmailAndPassword,signInWithEmailAndPassword,sendPasswordResetEmail,signOut,updateProfile,sendEmailVerification} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
-import {getFirestore,collection,doc,getDocFromServer,getDocsFromServer,query,where,limit,orderBy,setDoc,updateDoc,deleteDoc,runTransaction,writeBatch,serverTimestamp,Timestamp,onSnapshot} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
+import {getFirestore,collection,doc,getDocFromServer,getDocsFromServer,getCountFromServer,query,where,limit,orderBy,setDoc,updateDoc,deleteDoc,runTransaction,writeBatch,serverTimestamp,Timestamp,onSnapshot} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 const app=initializeApp(window.MIMS_CONFIG), auth=getAuth(app), db=getFirestore(app);
 await auth.authStateReady();
 const D=(...p)=>doc(db,...p.map(String)), C=(...p)=>collection(db,...p.map(String)), uid=()=>auth.currentUser.uid, P=u=>D('profiles',u), stamp=serverTimestamp, date=v=>Timestamp.fromDate(new Date(v)), nowId=()=>Date.now()*1000+crypto.getRandomValues(new Uint32Array(1))[0]%1000, day=()=>Math.floor((Date.now()+32400000)/86400000);
@@ -24,15 +24,15 @@ async function read(table,filters,options={}){
  if(table==='leaders'){const gen=eq('generation');const ids=gen?(gen===5?[4]:[gen]):[1,3,4];const result=(await Promise.all(ids.filter(i=>i!==2||admin).map(async i=>{const v=await get(D(i===2?'classified':'leaders',i));return v?{...convert(v),generation:i}:null}))).filter(Boolean);const current=result.find(x=>x.generation===4);if(current?.successor_name&&(!gen||gen===5))result.push({generation:5,name:current.successor_name,note:'예상 교주 · 미확정'});return gen?result.filter(x=>x.generation===gen):result;}
  if(table==='messages'){const ids=eq('channel_id')?[eq('channel_id')]:channels.filter(c=>!c.restricted||admin).map(c=>c.id);if(eq('channel_id'))currentChannel=eq('channel_id');const constraints=eq('channel_id')&&options.sort?.[0]==='id'&&options.sort[1]===false&&Number.isFinite(options.n)?[orderBy('id','desc'),limit(options.n)]:[];return (await Promise.all(ids.map(i=>all(C('channels',i,'messages'),...constraints)))).flat()}
  if(table==='reactions'){const cid=eq('channel_id')??currentChannel;return (await all(C('channels',cid,'reactions'))).map(x=>({...x,channel_id:cid}));}
- if(table==='posts'){const kind=eq('kind');let list=await all(C('posts'));if(kind==='suggestion')list=list.concat(await all(C('private_posts'),...(admin?[]:[where('author','==',uid())])));return list;}
+ if(table==='posts'){const kind=eq('kind');let list=await all(C('posts'),...(kind?[where('kind','==',kind)]:[]));if(kind==='suggestion')list=list.concat(await all(C('private_posts'),...(admin?[]:[where('author','==',uid())])));return list;}
  if(table==='point_log')return all(C('point_log'),...(admin?[]:[where('target','==',uid())]));
- if(table==='attendance')return (await all(C('attendance'))).map(v=>({...v,day:new Date(v.dayIndex*86400000).toISOString().slice(0,10)}));
+ if(table==='attendance'){const df=filters.find(f=>f[0]==='day'&&['eq','gte'].includes(f[1]));const idx=df?Math.floor(Date.parse(df[2]+'T00:00:00Z')/86400000):NaN;const constraints=Number.isFinite(idx)?[where('dayIndex',df[1]==='eq'?'==':'>=',idx)]:[];return (await all(C('attendance'),...constraints)).map(v=>({...v,day:new Date(v.dayIndex*86400000).toISOString().slice(0,10)}));}
  return all(C(table));
 }
 class Q{
  constructor(table,opts){this.table=table;this.opts=opts;this.filters=[];this.sort=null;this.n=Infinity;}
  eq(k,v){this.filters.push([k,'eq',v]);return this} neq(k,v){this.filters.push([k,'neq',v]);return this} gt(k,v){this.filters.push([k,'gt',v]);return this} gte(k,v){this.filters.push([k,'gte',v]);return this} order(k,opt={}){this.sort=[k,opt.ascending!==false];return this} limit(n){this.n=n;return this}
- async run(){try{let data=await read(this.table,this.filters,{sort:this.sort,n:this.n});for(const [k,op,v] of this.filters)data=data.filter(x=>op==='eq'?x[k]===v:op==='neq'?x[k]!==v:op==='gt'?x[k]>v:x[k]>=v);if(this.sort){const [k,asc]=this.sort;data.sort((a,b)=>(a[k]>b[k]?1:a[k]<b[k]?-1:0)*(asc?1:-1))}const count=data.length;return {data:this.opts?.head?null:data.slice(0,this.n),count,error:null}}catch(error){return {data:null,error}}}
+ async run(){try{if(this.opts?.head&&this.table==='messages'&&this.filters.length===0){const p=await own();const ids=channels.filter(c=>!c.restricted||isAdmin(p)).map(c=>c.id);const values=await Promise.all(ids.map(id=>getCountFromServer(C('channels',id,'messages'))));return {data:null,count:values.reduce((n,x)=>n+x.data().count,0),error:null};}let data=await read(this.table,this.filters,{sort:this.sort,n:this.n});for(const [k,op,v] of this.filters)data=data.filter(x=>op==='eq'?x[k]===v:op==='neq'?x[k]!==v:op==='gt'?x[k]>v:x[k]>=v);if(this.sort){const [k,asc]=this.sort;data.sort((a,b)=>(a[k]>b[k]?1:a[k]<b[k]?-1:0)*(asc?1:-1))}const count=data.length;return {data:this.opts?.head?null:data.slice(0,this.n),count,error:null}}catch(error){return {data:null,error}}}
  then(resolve,reject){return this.run().then(resolve,reject)}
 }
 const digest=async code=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(code.trim()))),b=>b.toString(16).padStart(2,'0')).join('');
