@@ -7,7 +7,7 @@ const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:
 const fail=(message,status=400)=>json({error:message},status);
 const keyValid=k=>typeof k==='string'&&/^sk-or-v1-[A-Za-z0-9_-]{20,200}$/.test(k);
 const decode64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
-async function readJson(req,max=30000){const len=Number(req.headers.get('content-length'));if(len>max)throw Error('요청이 너무 큽니다.');const reader=req.body?.getReader();if(!reader)throw Error('요청 본문 없음');let size=0,chunks=[];try{while(true){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>max){await reader.cancel();throw Error('요청이 너무 큽니다.')}chunks.push(value)}}finally{reader.releaseLock()}const all=new Uint8Array(size);let pos=0;for(const chunk of chunks){all.set(chunk,pos);pos+=chunk.length}return JSON.parse(new TextDecoder().decode(all))}
+async function readJson(req,max=45000){const len=Number(req.headers.get('content-length'));if(len>max)throw Error('요청이 너무 큽니다.');const reader=req.body?.getReader();if(!reader)throw Error('요청 본문 없음');let size=0,chunks=[];try{while(true){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>max){await reader.cancel();throw Error('요청이 너무 큽니다.')}chunks.push(value)}}finally{reader.releaseLock()}const all=new Uint8Array(size);let pos=0;for(const chunk of chunks){all.set(chunk,pos);pos+=chunk.length}return JSON.parse(new TextDecoder().decode(all))}
 async function identity(req){
  const auth=req.headers.get('Authorization')||'',token=auth.startsWith('Bearer ')?auth.slice(7):'';
  if(!token||token.length>8192)throw Error('로그인 필요');
@@ -61,7 +61,7 @@ export class AIState{
   const cfg=await this.ctx.storage.get('config');if(!cfg)return fail('관리자가 AI 키를 설정해야 합니다.',503);
   // Global daily and per-member limit; transaction reserves a slot before any upstream request.
   const day=new Date().toISOString().slice(0,10);
-  const allowed=await this.ctx.storage.transaction(async tx=>{let q=await tx.get('quota');if(!q||q.day!==day)q={day,total:0,users:{}};const n=q.users[who.uid]||0;if(q.total>=45||n>=5)return false;q.total++;q.users[who.uid]=n+1;await tx.put('quota',q);return true});
+  const allowed=await this.ctx.storage.transaction(async tx=>{let q=await tx.get('quota');if(!q||q.day!==day)q={day,total:0,users:{}};const userKey='uid:'+who.uid,n=q.users[userKey]||0;if(q.total>=45||n>=5)return false;q.total++;q.users[userKey]=n+1;await tx.put('quota',q);return true});
   if(!allowed)return fail('일일 AI 사용 한도에 도달했습니다.',429);
   let key;try{key=await this.decrypt(cfg.key)}catch{return fail('서버 키 설정 오류',503)}
   try{
