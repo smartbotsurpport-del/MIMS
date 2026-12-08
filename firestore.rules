@@ -65,10 +65,12 @@ service cloud.firestore {
     : m=='nvidia/nemotron-3.5-lightning:free' ? (e=='high'?5:e=='medium'?3:e=='low'?1:0) : 0;
   }
   function aiKeyReady(m){return exists(aiConfig()) && get(aiConfig()).data.enabled==true && (get(aiConfig()).data.shared==true || m in get(aiConfig()).data.overrides);}
+  function aiKeyId(m){return m=='nvidia/nemotron-3-ultra-550b-a55b:free'?'ultra':m=='nvidia/nemotron-3.5-super-vl:free'?'super-vl':m=='google/gemma-4-31b-it:free'?'gemma':m=='nvidia/nemotron-3.5-lightning:free'?'lightning':'';}
+  function aiKeyScopes(){return ['shared','ultra','super-vl','gemma','lightning'];}
   function aiRecentSpend(k){
    let w=get(aiWallet(uid())).data;
    return w.last_kind=='spend' && w.updated_at>request.time-duration.value(300,'s')
-    && ((k==w.last_model && k in get(aiConfig()).data.overrides) || (k=='shared' && get(aiConfig()).data.shared==true && !(w.last_model in get(aiConfig()).data.overrides)));
+    && ((k==aiKeyId(w.last_model) && w.last_model in get(aiConfig()).data.overrides) || (k=='shared' && get(aiConfig()).data.shared==true && !(w.last_model in get(aiConfig()).data.overrides)));
   }
   match /ai_client_config/{k} {
    allow get: if active() && k=='main';
@@ -80,11 +82,11 @@ service cloud.firestore {
     && request.resource.data.overrides.size()<=4 && request.resource.data.model in aiModels();
   }
   match /ai_client_keys/{k} {
-   allow get: if active() && (k=='shared'||k in aiModels()) && (admin() || (exists(aiConfig()) && get(aiConfig()).data.enabled==true && exists(aiWallet(uid())) && aiRecentSpend(k)));
-   allow create,update: if active() && admin() && (k=='shared'||k in aiModels())
+   allow get: if active() && k in aiKeyScopes() && (admin() || (exists(aiConfig()) && get(aiConfig()).data.enabled==true && exists(aiWallet(uid())) && aiRecentSpend(k)));
+   allow create,update: if active() && admin() && k in aiKeyScopes()
     && request.resource.data.keys().hasOnly(['key']) && request.resource.data.key is string
     && request.resource.data.key.matches('sk-or-v1-[A-Za-z0-9_-]{20,200}');
-   allow delete: if active() && admin() && (k=='shared'||k in aiModels());
+   allow delete: if active() && admin() && k in aiKeyScopes();
   }
   function aiWalletShape(d){
    return d.keys().hasOnly(['balance','last_id','last_delta','last_kind','last_model','last_effort','last_actor','updated_at'])
