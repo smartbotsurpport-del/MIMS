@@ -1,5 +1,12 @@
 // MIMS AI proxy. Deploy separately to Cloudflare Workers with a SQLite Durable Object.
-const MODELS=['nvidia/nemotron-3-ultra-550b-a55b:free','google/gemma-4-31b-it:free','openrouter/free'];
+const CATALOG={'nvidia/nemotron-3-ultra-550b-a55b:free':'top','nvidia/nemotron-3.5-super-vl:free':'top','google/gemma-4-31b-it:free':'mid','nvidia/nemotron-3.5-lightning:free':'low'};
+const PRICES={top:{xhigh:20,high:15,medium:10},mid:{high:8,medium:7,low:6},low:{high:5,medium:3,low:1}};
+const MODELS=Object.keys(CATALOG);
+function price(model,effort){return Object.hasOwn(CATALOG,model)&&Object.hasOwn(PRICES[CATALOG[model]],effort)?PRICES[CATALOG[model]][effort]:null}
+const walletKey=uid=>'wallet:'+uid;
+const emptyWallet=()=>({balance:0,history:[],pending:null});
+function event(w,delta,reason){w.history.unshift({delta,reason,at:Date.now()});w.history=w.history.slice(0,30)}
+function recover(w){if(w.pending&&Date.now()-w.pending.at>600000){const n=w.pending.cost;w.balance+=n;w.pending=null;event(w,n,'만료 요청 환급')}return w}
 const TASKS={summary:'핵심 주제, 결정사항, 미해결 사항을 한국어로 요약하세요.',tasks:'명시된 할 일, 담당자(자료에 있을 때만), 기한을 추출하세요. 모르는 것은 미정으로 표기하세요.',minutes:'회의록 형식으로 논의, 결정, 후속 작업을 정리하세요.',notice:'제공된 사실에 근거해 간결한 한국어 공지 초안을 작성하세요.',ideas:'주어진 주제에 맞는 실현 가능한 창작 아이디어를 제안하세요.',rewrite:'입력 문장을 자연스럽고 명확한 한국어로 다듬으세요.',reply:'제공된 대화에 대한 정중한 답장 초안을 작성하세요.',translate:'요청된 언어로 자연스럽게 번역하세요. 목표 언어가 없다면 한국어와 영어 사이에서 번역하세요.',coding:'코드 작성 및 오류 해결을 도와주고 실행하지 않은 코드를 실행했다고 말하지 마세요.',study:'질문의 핵심 개념과 풀이 과정을 이해하기 쉽게 설명하세요.',quiz:'입력 자료에 근거해 연습 문제와 정답 및 해설을 작성하세요.',plan:'목표를 실행 가능한 단계와 체크리스트로 나누세요.'};
 const CONVERSATION_PROMPT='너는 MIMS AI라는 학생 동아리용 AI 도우미다. 일상적인 인사, 잡담, 일반 지식, 공부, 창작, 코딩 등 다양한 질문에 자연스러운 한국어로 답한다. 사용자가 다른 언어를 원하면 그 언어로 답한다. 앞선 대화를 참고하고, 모르는 사실은 모른다고 말한다. 실제 웹 검색이나 코드 실행, 데이터베이스 접근, 동아리 내부 권한 변경을 할 수 있다고 주장하지 않는다. 학생 개인정보나 기밀 정보를 요구하지 않는다. 질문에 적절한 길이로 답하고, 일반적인 인사에는 짧고 친근하게 답한다.';
 function validateConversation(text,history){return typeof text==='string'&&text.length<=4000&&Array.isArray(history)&&history.length<=12&&history.length%2===0&&history.every((x,i)=>x&&typeof x.content==='string'&&x.content.trim()&&x.role===(i%2===0?'user':'assistant'))&&history.reduce((n,x)=>n+x.content.length,text.length)<=10000}
@@ -33,11 +40,17 @@ export default {async fetch(req,env){
  const url=new URL(req.url);
  if(req.headers.get('Origin')!==ORIGIN)return fail('허용되지 않은 출처',403);
  if(req.method==='OPTIONS')return new Response(null,{status:204,headers:{'Access-Control-Allow-Origin':ORIGIN,'Access-Control-Allow-Methods':'GET,PUT,DELETE,POST,OPTIONS','Access-Control-Allow-Headers':'Authorization,Content-Type','Access-Control-Max-Age':'600','Vary':'Origin'}});
- const allowed={'/status':['GET'],'/quota':['GET'],'/config':['PUT','DELETE'],'/generate':['POST']};
+ const allowed={'/status':['GET'],'/wallet':['GET'],'/grant':['POST'],'/quota':['GET'],'/config':['PUT','DELETE'],'/generate':['POST']};
  if(!allowed[url.pathname]?.includes(req.method))return fail('잘못된 요청',404);
  let who;try{who=await identity(req)}catch{return fail('인증 또는 구성원 권한 확인 실패',403)}
- if(['/config','/quota'].includes(url.pathname)&&!who.admin)return fail('관리자 전용',403);
+ if(['/config','/quota','/grant'].includes(url.pathname)&&!who.admin)return fail('관리자 전용',403);
  let body={};try{if(['PUT','POST'].includes(req.method))body=await readJson(req)}catch{return fail('요청 형식 또는 용량 오류')}
+ if(url.pathname==='/grant'){
+  if(typeof body.target!=='string'||!body.target||body.target.length>128||body.target.includes('/')||!Number.isSafeInteger(body.amount)||body.amount===0||Math.abs(body.amount)>100000)return fail('지급 대상 및 수량 오류');
+  const target=await fetch('https://firestore.googleapis.com/v1/projects/'+PROJECT+'/databases/(default)/documents/profiles/'+encodeURIComponent(body.target),{headers:{Authorization:req.headers.get('Authorization')}});
+  if(!target.ok)return fail('대상 계정 확인 실패',403);
+  const fields=(await target.json()).fields||{};if(fields.id?.stringValue!==body.target||fields.status?.stringValue!=='approved')return fail('승인된 구성원만 지급 가능합니다.');
+ }
  try{return await env.AI_STATE.get(env.AI_STATE.idFromName('mims-ai-v1')).fetch('https://internal'+url.pathname,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({who,method:req.method,body})})}catch{return fail('AI 서버 연결 오류',503)}
 }};
 export class AIState{
@@ -47,7 +60,14 @@ export class AIState{
  async decrypt(obj){return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:new Uint8Array(obj.iv)},await this.cryptoKey(),new Uint8Array(obj.data)))}
  async fetch(req){
   const path=new URL(req.url).pathname,{who,method,body}=await req.json();
-  if(path==='/status'){const c=await this.ctx.storage.get('config');return json({configured:!!c,model:c?.model||MODELS[0],shared:true})}
+  if(path==='/status'){const c=await this.ctx.storage.get('config');return json({version:7,configured:!!c,model:MODELS.includes(c?.model)?c.model:MODELS[0],shared:true})}
+  if(path==='/wallet'){const w=await this.ctx.storage.transaction(async tx=>{const k=walletKey(who.uid),v=recover(await tx.get(k)||emptyWallet());await tx.put(k,v);return v});return json({balance:w.balance,history:w.history,pending:!!w.pending})}
+  if(path==='/grant'){
+   if(!who.admin)return fail('관리자 전용',403);
+   const {target,amount}=body;if(typeof target!=='string'||!Number.isSafeInteger(amount)||!amount||Math.abs(amount)>100000)return fail('지급 요청 오류');
+   const v=await this.ctx.storage.transaction(async tx=>{const k=walletKey(target),w=recover(await tx.get(k)||emptyWallet());if(w.balance+amount<0||w.balance+amount+(w.pending?.cost||0)>1000000)return null;w.balance+=amount;event(w,amount,amount>0?'관리자 지급':'관리자 회수');await tx.put(k,w);return w.balance});
+   return v===null?fail('잔액 범위 초과'):json({balance:v})
+  }
   if(path==='/quota'){if(!who.admin)return fail('관리자 전용',403);const cfg=await this.ctx.storage.get('config');if(!cfg)return fail('키 미등록',400);try{const k=await this.decrypt(cfg.key);const r=await fetch('https://openrouter.ai/api/v1/key',{headers:{Authorization:'Bearer '+k},signal:AbortSignal.timeout(12000)});if(!r.ok)return fail('OpenRouter 키 조회 실패 ('+r.status+')',502);const q=(await r.json()).data?.free_model_daily_requests;return json({quota:q&&Number.isFinite(q.limit)?{used:q.used,limit:q.limit,remaining:q.remaining}:null})}catch{return fail('키 조회 연결 오류',502)}}
   if(path==='/config'){
    if(!who.admin)return fail('관리자 전용',403);
@@ -60,19 +80,29 @@ export class AIState{
    await this.ctx.storage.put('config',{key:encrypted,model:body.model});return json({configured:true,model:body.model})
   }
   if(path!=='/generate')return fail('잘못된 요청',404);
-  const {task,text,consent,publicOnly,history}=body;
+  const {task,text,consent,publicOnly,history,model,effort}=body;const cost=price(model,effort);if(cost===null)return fail('모델 또는 노력 단계가 올바르지 않습니다.');
   if(!(task==='conversation'||Object.hasOwn(TASKS,task))||typeof text!=='string'||!text.trim()||text.length>10000||consent!==true)return fail('입력 및 외부 전송 동의를 확인하세요.');if(task==='conversation'&&!validateConversation(text,history))return fail('대화 맥락의 형식 또는 길이를 확인하세요.');
   const cfg=await this.ctx.storage.get('config');if(!cfg)return fail('관리자가 AI 키를 설정해야 합니다.',503);
-  // Global daily and per-member limit; transaction reserves a slot before any upstream request.
-  const day=new Date().toISOString().slice(0,10);
-  const allowed=await this.ctx.storage.transaction(async tx=>{let q=await tx.get('quota');if(!q||q.day!==day)q={day,total:0,users:{}};const userKey='uid:'+who.uid,n=q.users[userKey]||0;if(q.total>=1000||n>=1000)return false;const minute=Math.floor(Date.now()/60000);if(q.minute!==minute){q.minute=minute;q.burst=0}if(q.burst>=20)return false;q.burst=(q.burst||0)+1;q.total++;q.users[userKey]=n+1;await tx.put('quota',q);return true});
-  if(!allowed)return fail('일일 AI 사용 한도에 도달했습니다.',429);
   let key;try{key=await this.decrypt(cfg.key)}catch{return fail('서버 키 설정 오류',503)}
+  const requestId=crypto.randomUUID(),wk=walletKey(who.uid),day=new Date().toISOString().slice(0,10);
+  const reserve=await this.ctx.storage.transaction(async tx=>{
+   const w=recover(await tx.get(wk)||emptyWallet());if(w.pending)return {error:'이미 처리 중인 질문이 있습니다.',status:409};if(w.balance<cost){await tx.put(wk,w);return {error:'AI 토큰 부족 · 관리자에게 지급을 요청하세요.',status:402}}
+   let q=await tx.get('quota');if(!q||q.day!==day)q={day,total:0,users:{}};const minute=Math.floor(Date.now()/60000);if(q.minute!==minute){q.minute=minute;q.burst=0}if(q.total>=1000||q.burst>=20)return {error:'공용 AI 요청 한도 초과',status:429};
+   q.total++;q.burst=(q.burst||0)+1;await tx.put('quota',q);
+   w.balance-=cost;w.pending={id:requestId,cost,at:Date.now()};await tx.put(wk,w);return {balance:w.balance}
+  });
+  if(reserve.error)return fail(reserve.error,reserve.status);
+  let success=false;
+  const settle=async(ok)=>this.ctx.storage.transaction(async tx=>{const w=await tx.get(wk)||emptyWallet();if(w.pending?.id!==requestId)return null;if(!ok)w.balance+=cost;event(w,ok?-cost:0,ok?'AI 질문 · '+CATALOG[model]+'/'+effort:'AI 실패 · 차감 취소');w.pending=null;await tx.put(wk,w);return w.balance});
   try{
-   const upstream=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json','HTTP-Referer':'https://smartbotsurpport-del.github.io/MIMS/','X-Title':'MIMS AI'},signal:AbortSignal.timeout(85000),body:JSON.stringify({models:[...new Set([cfg.model,...MODELS])],messages:requestMessages(task,text,history),max_tokens:4096,provider:publicOnly===true?{max_price:{prompt:0,completion:0}}:{data_collection:'deny',zdr:true,max_price:{prompt:0,completion:0}}})});
-   if(!upstream.ok){const code=upstream.status;return fail(code===429?'429 · OpenRouter 또는 제공자 요청 한도 초과.':code===401?'401 · 관리자가 API 키를 확인해야 합니다.':code===402?'402 · 계정 잔액 또는 키 예산 제한.':code===403?'403 · 계정 권한 또는 데이터 정책 제한.':code===404?'404 · 현재 조건에서 이용 가능한 무료 제공자가 없습니다.':code+' · 무료 모델 호출 실패.',code===429?429:502)}
-   const data=await upstream.json(),answer=data.choices?.[0]?.message?.content;if(typeof answer!=='string'||!answer.trim())return fail('AI 응답이 비어 있습니다. 다른 무료 모델을 선택해 보세요.',502);
-   return json({answer:answer.slice(0,20000),model:data.model||cfg.model});
-  }catch{return fail('AI 연결 시간 초과 또는 오류',502)}
+   const maxTokens=effort==='xhigh'?16384:effort==='high'?8192:effort==='medium'?4096:2048;
+   const upstream=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json','HTTP-Referer':'https://smartbotsurpport-del.github.io/MIMS/','X-Title':'MIMS AI'},signal:AbortSignal.timeout(240000),body:JSON.stringify({model,messages:requestMessages(task,text,history),max_tokens:maxTokens,reasoning:{effort,exclude:true},provider:{require_parameters:true,max_price:{prompt:0,completion:0},...(publicOnly===true?{}:{data_collection:'deny',zdr:true})}})});
+   if(!upstream.ok){const code=upstream.status;await settle(false);return fail(code===429?'429 · OpenRouter 또는 제공자 요청 한도 초과.':code===401?'401 · 관리자가 API 키를 확인해야 합니다.':code===404?'404 · 선택한 무료 모델 및 노력/개인정보 조건을 지원하는 제공자가 없습니다.':code+' · 무료 모델 호출 실패.',code===429?429:502)}
+   const data=await upstream.json(),answer=data.choices?.[0]?.message?.content;
+   if(typeof answer!=='string'||!answer.trim()){await settle(false);return fail('AI 응답이 비어 있습니다. 토큰 차감 취소.',502)}
+   const balance=await settle(true);if(balance===null)return fail('요청 예약이 만료되었습니다. 잔액을 확인하세요.',409);success=true;
+   return json({answer:answer.slice(0,40000),model:data.model||model,effort,cost,balance,finishReason:data.choices?.[0]?.finish_reason||null});
+  }catch(e){if(!success)await settle(false);return fail(e?.name==='TimeoutError'||e?.name==='AbortError'?'AI 서버 응답 시간 초과 (240초). 토큰 차감 취소.':'AI 연결 오류. 토큰 차감 취소.',502)}
+
  }
 }
