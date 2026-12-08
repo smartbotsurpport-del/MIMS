@@ -22,7 +22,7 @@ async function read(table,filters,options={}){
  if(table==='settings'){const v=await get(D('settings','main'));return [v||{maintenance:false}]}
  if(table==='channels')return channels.filter(c=>!c.restricted||admin);
  if(table==='leaders'){const gen=eq('generation');const ids=gen?(gen===5?[4]:[gen]):[1,3,4];const result=(await Promise.all(ids.filter(i=>i!==2||admin).map(async i=>{const v=await get(D(i===2?'classified':'leaders',i));return v?{...convert(v),generation:i}:null}))).filter(Boolean);const current=result.find(x=>x.generation===4);if(current?.successor_name&&(!gen||gen===5))result.push({generation:5,name:current.successor_name,note:'예상 교주 · 미확정'});return gen?result.filter(x=>x.generation===gen):result;}
- if(table==='messages'){const ids=eq('channel_id')?[eq('channel_id')]:channels.filter(c=>!c.restricted||admin).map(c=>c.id);if(eq('channel_id'))currentChannel=eq('channel_id');const constraints=eq('channel_id')&&options.sort?.[0]==='id'&&options.sort[1]===false&&Number.isFinite(options.n)?[orderBy('id','desc'),limit(options.n)]:[];return (await Promise.all(ids.map(i=>all(C('channels',i,'messages'),...constraints)))).flat()}
+ if(table==='messages'){const ids=eq('channel_id')?[eq('channel_id')]:channels.filter(c=>!c.restricted||admin).map(c=>c.id);if(eq('channel_id'))currentChannel=eq('channel_id');const constraints=eq('channel_id')&&['id','created_at'].includes(options.sort?.[0])&&options.sort[1]===false&&Number.isFinite(options.n)?[orderBy(options.sort[0],'desc'),limit(options.n)]:[];return (await Promise.all(ids.map(i=>all(C('channels',i,'messages'),...constraints)))).flat()}
  if(table==='reactions'){const cid=eq('channel_id')??currentChannel;return (await all(C('channels',cid,'reactions'))).map(x=>({...x,channel_id:cid}));}
  if(table==='posts'){const kind=eq('kind');let list=await all(C('posts'),...(kind?[where('kind','==',kind)]:[]));if(kind==='suggestion')list=list.concat(await all(C('private_posts'),...(admin?[]:[where('author','==',uid())])));return list;}
  if(table==='point_log')return all(C('point_log'),...(admin?[]:[where('target','==',uid())]));
@@ -78,6 +78,7 @@ window.MIMS_FIREBASE={
   onAuthStateChange:fn=>onAuthStateChanged(auth,u=>{if(!u)fn('SIGNED_OUT')})
  },
  channel:()=>({on(_type,_filter,callback){this.callback=callback;return this},subscribe(){let unsub=null,last=null;const timer=setInterval(()=>{if(last===currentChannel)return;last=currentChannel;unsub?.();unsub=onSnapshot(C('channels',last,'messages'),()=>this.callback?.(),()=>{});},500);this.close=()=>{clearInterval(timer);unsub?.()};return this}}),
+ watchChat(cid,onChange,onError){const refs=[query(C('channels',cid,'messages'),orderBy('created_at','desc'),limit(100)),query(C('channels',cid,'reactions'),limit(1000))];const unsub=refs.map(ref=>onSnapshot(ref,{includeMetadataChanges:true},snap=>{if(!snap.metadata.fromCache&&!snap.metadata.hasPendingWrites)onChange()},err=>onError?.(err)));return ()=>unsub.forEach(fn=>fn())},
  removeChannel:async c=>c.close?.(),
  ensureProfile
 };
