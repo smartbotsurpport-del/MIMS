@@ -1,0 +1,21 @@
+{
+  "name": "mims-ai-relay",
+  "main": "ai-worker.js",
+  "compatibility_date": "2026-12-08",
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "AI_STATE",
+        "class_name": "AIState"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "AIState"
+      ]
+    }
+  ]
+}
