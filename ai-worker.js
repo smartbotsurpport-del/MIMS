@@ -73,6 +73,11 @@ export class AIState{
   if(path==='/config'){
    if(!who.admin||!adminAuth)return fail('관리자 전용',403);
    const old=await this.ctx.storage.get('config');
+   if(method==='PUT'&&body.restore===true){
+    const response=await fetch(fsConfig,{headers:{Authorization:adminAuth},signal:AbortSignal.timeout(10000)});
+    if(!response.ok)return fail('Firestore 암호화 백업을 찾을 수 없습니다.',404);
+    try{const f=(await response.json()).fields||{},data=JSON.parse(f.encrypted.stringValue),model=f.model.stringValue;if(!MODELS.includes(model))throw Error('model');const next={model,key:data.key||null,overrides:{}};if(next.key&&!keyValid(await this.decrypt(next.key)))throw Error('key');for(const m of MODELS)if(data.overrides?.[m]){if(!keyValid(await this.decrypt(data.overrides[m])))throw Error('key');next.overrides[m]=data.overrides[m]}await this.ctx.storage.put('config',next);return json({configured:!!next.key||Object.keys(next.overrides).length>0,model,overrides:Object.keys(next.overrides)})}catch{return fail('백업 복원 실패 · 암호화 비밀 또는 데이터 확인 필요',400)}
+   }
    const scope=body.scope||'shared';if(scope!=='shared'&&!MODELS.includes(scope))return fail('모델 범위 오류');
    let next={key:old?.key||null,model:MODELS.includes(body.model)?body.model:(MODELS.includes(old?.model)?old.model:MODELS[0]),overrides:{...(old?.overrides||{})}};
    if(method==='DELETE'){if(scope==='shared')next.key=null;else delete next.overrides[scope]}
