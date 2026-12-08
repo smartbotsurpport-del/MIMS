@@ -45,10 +45,10 @@ export default {async fetch(req,env){
  if(!allowed[url.pathname]?.includes(req.method))return fail('잘못된 요청',404);
  let who;try{who=await identity(req)}catch{return fail('인증 또는 구성원 권한 확인 실패',403)}
  if(['/config','/quota','/grant'].includes(url.pathname)&&!who.admin)return fail('관리자 전용',403);
- let body={};try{if(['PUT','POST'].includes(req.method))body=await readJson(req)}catch{return fail('요청 형식 또는 용량 오류')}
+ let body={};try{if(['PUT','POST'].includes(req.method)||(req.method==='DELETE'&&req.body))body=await readJson(req)}catch{return fail('요청 형식 또는 용량 오류')}
  if(url.pathname==='/grant'){
   if(typeof body.target!=='string'||!body.target||body.target.length>128||body.target.includes('/')||!Number.isSafeInteger(body.amount)||body.amount===0||Math.abs(body.amount)>100000)return fail('지급 대상 및 수량 오류');
-  const target=await fetch('https://firestore.googleapis.com/v1/projects/'+PROJECT+'/databases/(default)/documents/profiles/'+encodeURIComponent(body.target),{headers:{Authorization:req.headers.get('Authorization')}});
+  const target=await fetch('https://firestore.googleapis.com/v1/projects/'+PROJECT+'/databases/(default)/documents/profiles/'+encodeURIComponent(body.target),{headers:{Authorization:req.headers.get('Authorization')},signal:AbortSignal.timeout(10000)}).catch(()=>null);if(!target)return fail('지급 대상 확인 시간 초과',503);
   if(!target.ok)return fail('대상 계정 확인 실패',403);
   const fields=(await target.json()).fields||{};if(fields.id?.stringValue!==body.target||fields.status?.stringValue!=='approved')return fail('승인된 구성원만 지급 가능합니다.');
  }
