@@ -259,20 +259,15 @@ let aiCatalogCache=null,aiCatalogAt=0;
 async function aiCatalog(){if(aiCatalogCache&&Date.now()-aiCatalogAt<120000)return aiCatalogCache;const res=await fetch('https://openrouter.ai/api/v1/models',{signal:AbortSignal.timeout(10000),credentials:'omit'});if(!res.ok)throw Error('모델 목록 조회 실패');const data=(await res.json()).data;if(!Array.isArray(data))throw Error('모델 목록 오류');aiCatalogCache=data;aiCatalogAt=Date.now();return data}
 const aiLowest=tier=>tier==='top'?'medium':'low';
 function aiRoutes(model,effort,catalog,config,fallback,compat){
- const tier=AI_MODELS.find(x=>x[0]===model)?.[2],budget=AI_PRICES[tier]?.[effort]||0,rank={top:3,mid:2,low:1};
+ const tier=AI_MODELS.find(x=>x[0]===model)?.[2],budget=AI_PRICES[tier]?.[effort]||0;
  const valid=id=>(!catalog||catalog.some(x=>x.id===id))&&(config?.shared||config?.overrides?.includes(id));
  const same=[model,...(fallback?AI_MODELS.filter(x=>x[2]===tier&&x[0]!==model).map(x=>x[0]):[])].filter(valid);
  const routes=[],seen=new Set();
- function add(id,e,basic=false,route=id){const t=AI_MODELS.find(x=>x[0]===id)?.[2],cost=AI_PRICES[t]?.[e];const k=route+'|'+e+'|'+basic;if(!cost||cost>budget||seen.has(k))return;seen.add(k);routes.push({route,bill:id,effort:e,basic,cost})}
- for(const id of same)add(id,effort,compat&&effort===aiLowest(tier));
+ function add(id,e,basic=false){const t=AI_MODELS.find(x=>x[0]===id)?.[2],cost=AI_PRICES[t]?.[e],k=id+'|'+e+'|'+basic;if(t!==tier||!cost||cost>budget||seen.has(k))return;seen.add(k);routes.push({route:id,bill:id,effort:e,basic,cost})}
+ for(const id of same)add(id,effort,false);
  if(compat&&effort==='xhigh')for(const id of same)add(id,'high');
  if(compat)for(const id of same)add(id,aiLowest(tier),true);
- if(fallback){
-  for(const [id,,t] of AI_MODELS.filter(x=>rank[x[2]]<rank[tier]).sort((a,b)=>rank[b[2]]-rank[a[2]]))if(valid(id))add(id,aiLowest(t),true);
-  const low=AI_MODELS.find(x=>x[2]==='low'&&!config.overrides?.includes(x[0]));
-  if(config.shared&&low)add(low[0],'low',true,'openrouter/free');
- }
- return routes.slice(0,11);
+ return routes;
 }
 async function aiGenerate(task,text,signal,publicOnly=true,history=null,onProgress=()=>{}){
  if(!approved()||!publicOnly||!(task==='conversation'||Object.hasOwn(AI_TASKS,task))||!text.trim()||text.length>10000)throw Error('공개 자료 전용 AI입니다. 입력 내용을 확인하세요.');
@@ -296,6 +291,7 @@ async function aiGenerate(task,text,signal,publicOnly=true,history=null,onProgre
   const response=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',signal,credentials:'omit',headers:{Authorization:'Bearer '+prepare.key,'Content-Type':'application/json','HTTP-Referer':'https://smartbotsurpport-del.github.io/MIMS/','X-Title':'MIMS AI'},body:JSON.stringify(payload)});
   const v=await response.json().catch(()=>null);
   if(!response.ok||v?.error){const code=response.ok?(Number(v.error.code)||502):response.status;lastError=aiErrorMessage(code,v,response.headers.get('Retry-After'));const msg=String(v?.error?.message||'');const retry=code===404||(code===400&&/reasoning|effort|parameter|unsupported|invalid/i.test(msg))||(code===429&&v?.error?.metadata?.limit_source==='upstream_provider_shared_pool');if(retry&&index+1<routes.length)continue;throw Error(lastError+' · 토큰 차감 없음.')}
+  const returned=typeof v?.model==='string'?v.model:'';if(returned&&returned.replace(/:free$/,'')!==r.route.replace(/:free$/,'')){lastError='제공자가 요청한 모델과 다른 모델을 반환했습니다.';if(index+1<routes.length)continue;throw Error(lastError+' · 토큰 차감 없음.');}
   const answer=v?.choices?.[0]?.message?.content;
   if(typeof answer!=='string'||!answer.trim()||['error','content_filter'].includes(v.choices[0].finish_reason)){lastError='정상 답변을 받지 못했습니다.';if(index+1<routes.length)continue;throw Error(lastError+' · 토큰 차감 없음.')}
   if(signal.aborted||S.user?.id!==owner||!approved())throw new DOMException('요청 중단','AbortError');
@@ -303,9 +299,9 @@ async function aiGenerate(task,text,signal,publicOnly=true,history=null,onProgre
   const charge=await rpc('ai_charge_success',{model:r.bill,effort:r.effort,owner});if(S.user?.id===owner)aiBalance=charge.balance;
   return {answer:answer.slice(0,40000),model:v.model||r.route,cost:charge.cost,balance:charge.balance,finishReason:v.choices?.[0]?.finish_reason,compat:r.basic,fallback:r.route!==model||r.effort!==effort,autoRouter:r.route==='openrouter/free',effort:r.effort};
  }
- throw Error(lastError+' · 토큰 차감 없음. 현재 무료 제공자가 연결되지 않습니다.');
+ throw Error(lastError+' · 선택한 등급의 무료 제공자가 연결되지 않습니다. 다른 등급으로 자동 전환하지 않았습니다. 토큰 차감 없음.');
 }
-function aiControls(){return '<div class="ai-controlbar"><label>모델<select id="aiPickModel">'+aiOptions(aiChoice)+'</select></label><label>추론 노력<select id="aiPickEffort"></select></label><div class="ai-wallet"><small>AI TOKEN</small><b id="aiBalance">—</b><span id="aiCost"></span><button type="button" id="aiWalletRefresh" title="잔액 새로고침">↻</button><button type="button" id="aiWalletHistory">내역</button><button type="button" id="aiCheckModels">모델 상태</button></div></div><div id="aiWalletNote" class="muted ai-wallet-note"></div><div id="aiWalletLog" hidden></div><div class="ai-advanced"><label><input id="aiFallback" type="checkbox" '+(aiFallback?'checked':'')+'> 무료 모델 자동 대체 (낮은 요금으로 전환 가능)</label><label><input id="aiCompat" type="checkbox" '+(aiCompat?'checked':'')+'> 추론 호환 자동 재시도</label><small class="muted">선택 요금은 최대 비용입니다. 최상 20T 실패 시 상 15T, 기본 추론 10T 또는 하위 무료 모델로 재시도합니다. 성공한 단계만 차감하며 기본 추론의 강도는 보장되지 않습니다.</small><label>답변 스타일 <select id="aiStyle"><option value="balanced">균형</option><option value="short">간결</option><option value="detailed">상세</option></select></label></div>'}
+function aiControls(){return '<div class="ai-controlbar"><label>모델<select id="aiPickModel">'+aiOptions(aiChoice)+'</select></label><label>추론 노력<select id="aiPickEffort"></select></label><div class="ai-wallet"><small>AI TOKEN</small><b id="aiBalance">—</b><span id="aiCost"></span><button type="button" id="aiWalletRefresh" title="잔액 새로고침">↻</button><button type="button" id="aiWalletHistory">내역</button><button type="button" id="aiCheckModels">모델 상태</button></div></div><div id="aiWalletNote" class="muted ai-wallet-note"></div><div id="aiWalletLog" hidden></div><div class="ai-advanced"><label><input id="aiFallback" type="checkbox" '+(aiFallback?'checked':'')+'> 동일 등급 모델만 자동 대체</label><label><input id="aiCompat" type="checkbox" '+(aiCompat?'checked':'')+'> 추론 호환 자동 재시도</label><small class="muted">선택한 모델 등급은 고정됩니다. 최상 20T 실패 시 같은 등급의 상 15T 또는 기본 추론 10T로만 재시도합니다. 다른 등급 및 자동 라우터는 사용하지 않습니다. 기본 추론 강도는 보장되지 않습니다.</small><label>답변 스타일 <select id="aiStyle"><option value="balanced">균형</option><option value="short">간결</option><option value="detailed">상세</option></select></label></div>'}
 function aiBindControls(live,update){
  const m=$('#aiPickModel'),e=$('#aiPickEffort'),b=$('#aiBalance'),note=$('#aiWalletNote');let history=[];
  function paint(){if(!live())return;const tier=AI_MODELS.find(x=>x[0]===aiChoice)?.[2]||'mid',prices=AI_PRICES[tier];if(!Object.hasOwn(prices,aiEffort))aiEffort='medium';e.innerHTML=Object.keys(prices).map(k=>'<option value="'+k+'">'+AI_EFFORT[k]+' · '+prices[k]+'T</option>').join('');e.value=aiEffort;b.textContent=aiBalance===null?'—':aiBalance.toLocaleString('ko-KR')+' T';$('#aiCost').textContent='최대 '+aiPrice()+'T';update?.()}
