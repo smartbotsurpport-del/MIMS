@@ -20,6 +20,28 @@ service cloud.firestore {
   function attendpath(){return /databases/$(database)/documents/attendance/$(dayKey());}
   function validProfile(d){return d.keys().hasOnly(['id','nickname','role','status','points','joined_at','last_day','invite_id']) && d.id is string && str(d.nickname,30) && d.nickname.size()>0 && d.role in ['member','admin','root'] && d.status in ['pending','approved','suspended'] && d.points is int && d.last_day is int;}
   function redeem(){let k=request.resource.data.invite_id;return resource.data.status=='pending' && resource.data.role=='member' && changed(['status','invite_id']) && request.resource.data.status=='approved' && k is string && exists(invite(k)) && get(invite(k)).data.remaining>0 && get(invite(k)).data.expires_at>request.time && getAfter(invite(k)).data.remaining==get(invite(k)).data.remaining-1 && getAfter(invite(k)).data.last_used_by==uid();}
+
+  // V5 recruitment: anonymous authenticated create only; staff can read/review/delete.
+  match /applications/{u} {
+   allow create: if signed() && request.auth.token.firebase.sign_in_provider == 'anonymous'
+    && u == uid()
+    && request.resource.data.keys().hasOnly(['name','student_no','interest','motivation','consent','status','created_at'])
+    && request.resource.data.keys().hasAll(['name','student_no','interest','motivation','consent','status','created_at'])
+    && str(request.resource.data.name,40) && request.resource.data.name.size()>0
+    && request.resource.data.student_no is string && request.resource.data.student_no.matches('[0-9]{3,10}')
+    && str(request.resource.data.interest,100)
+    && str(request.resource.data.motivation,1000) && request.resource.data.motivation.size()>0
+    && request.resource.data.consent == true && request.resource.data.status == 'pending'
+    && request.resource.data.created_at == request.time;
+   allow get,list: if active() && admin();
+   allow update: if active() && admin()
+    && changed(['status','reviewed_at','reviewed_by'])
+    && request.resource.data.status in ['pending','accepted','rejected']
+    && request.resource.data.reviewed_by == uid()
+    && request.resource.data.reviewed_at == request.time;
+   allow delete: if active() && admin();
+  }
+
   match /profiles/{u} {
    allow get: if signed() && (uid()==u || (active() && (admin() || resource.data.status=='approved')));
    allow list: if active() && (admin() || resource.data.status=='approved');
