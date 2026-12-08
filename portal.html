@@ -1,0 +1,150 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#0d0e0f"><title>MIMS 5.0 / MEMBER PORTAL</title><link rel="stylesheet" href="styles.css?v=6"><script src="config.js"></script><script defer src="app.js?v=9"></script><style>
+.public-return{color:var(--accent);font-size:13px;text-decoration:none}.application-card{overflow-wrap:anywhere}.application-card dt{font-size:11px;color:var(--muted);margin-top:10px}.application-card dd{margin:3px 0 8px;white-space:pre-wrap}.application-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.application-tools input,.application-tools select{width:auto;max-width:100%}
+
+
+/* MIMS 4.0 / AMBER DIRECTORATE — additive UI layer, existing Firebase logic unchanged */
+:root{--r:5px;--shadow:0 14px 42px #0003}
+body:not(.light){--bg:#0d0e0f;--panel:#151719;--panel2:#202225;--line:#353638;--text:#f0efeb;--muted:#a8a8a1;--accent:#ffd34e;--warn:#ffd34e;--danger:#ff8583;--blue:#a9c8ff}
+body.light{--accent:#815900;--warn:#815900;--panel:#fff;--panel2:#f2eee4;--bg:#f8f6ef;--line:#d8d2c4;--text:#1d211f;--muted:#5f605b}
+body{font-family:system-ui,"Malgun Gothic",sans-serif;letter-spacing:-.012em}
+button,input,select,textarea{border-radius:5px}
+button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+button.primary{color:#15120a;background:#ffd34e;border:1px solid #ffd34e}
+button.primary:hover{background:#ffe58b;color:#15120a}
+#noise{background:radial-gradient(ellipse at 80% 0%,#a47e1611,transparent 60%),linear-gradient(90deg,#aaa08a09 1px,transparent 1px),linear-gradient(#aaa08a09 1px,transparent 1px);background-size:auto,32px 32px,32px 32px}
+#shell{grid-template-columns:242px minmax(0,1fr)}
+aside{gap:16px;padding:21px 13px;background:var(--panel);border-right:1px solid var(--line)}
+aside .brand{padding:4px 8px 19px;border-bottom:1px solid var(--line)}
+.mark{border-radius:4px;background:#ffd34e;color:#17140b;box-shadow:inset 0 0 0 2px #0002;clip-path:polygon(0 0,82% 0,100% 18%,100% 100%,18% 100%,0 82%)}
+.brand small{font-size:9px;letter-spacing:1.2px;margin-top:4px}
+.side-title{letter-spacing:2px;color:var(--accent);font:10px/1.5 monospace}
+nav{gap:3px;counter-reset:section}
+nav button{position:relative;border-radius:4px;min-height:40px;padding:8px 10px;gap:9px;counter-increment:section}
+nav button:after{content:counter(section,decimal-leading-zero);margin-left:auto;font:10px monospace;color:var(--muted);opacity:.65}
+nav button.active{border-color:var(--line);border-left:3px solid var(--accent);background:var(--panel2);padding-left:8px;font-weight:750}
+nav button.active:after{color:var(--accent);opacity:1}
+nav i{font-size:16px}
+.side-bottom{border-top:1px solid var(--line);padding-top:16px}
+.avatar{border-radius:5px;background:var(--panel2)}
+header{height:64px;box-shadow:inset 0 2px var(--accent);background:var(--panel);padding:0 24px}
+.header-right{gap:5px}
+#netlocal{font:10px monospace;letter-spacing:.6px;color:var(--muted);white-space:nowrap}
+#netlocal.offline{color:var(--danger)}
+main{max-width:1680px;padding:25px 30px}
+.pagehead{border-bottom:1px solid var(--line);padding-bottom:18px;margin-bottom:18px}
+.pagehead h1{font-size:clamp(28px,3vw,42px)}
+.pagehead .eyebrow{font-size:10px;letter-spacing:2.1px;margin-bottom:6px}
+.hero{isolation:isolate;background:linear-gradient(110deg,#161719 15%,#242116 100%);border:1px solid #6e5b28;border-radius:5px;min-height:263px;padding:31px;color:#f7f1e4;box-shadow:none}
+.hero:before{content:"MIMS–04 / INTERNAL OPERATIONS";color:#e4c76c;font:10px monospace;right:18px;bottom:14px}
+.hero:after{content:"∞";font-size:clamp(170px,27vw,390px);color:#ffd34e12;right:5%;top:-15%;z-index:-1}
+.hero .eyebrow,.hero .tag{color:#ffd34e}
+.hero .tag{border-color:#6b5829}
+.hero h1{font-size:clamp(34px,5vw,70px);letter-spacing:-.065em;line-height:1.07}
+.hero p{color:#c7c3b4}
+.command-brief{border-radius:4px;border-top:2px solid var(--accent)}
+.brief-heading{background:var(--panel2)}
+.brief-heading>span{font-size:22px}
+.brief-cell{padding:18px}
+.brief-cell b{font-size:19px}
+.mims-hazard{background:var(--panel);border:1px solid #94762d;box-shadow:none;margin:17px 0}
+.mims-hazard:after{height:6px;background:repeating-linear-gradient(135deg,#ffd34e 0 12px,#151515 12px 24px)}
+.hazard-label{color:var(--warn)}
+.card{border-radius:5px;box-shadow:none;padding:20px;position:relative}
+.grid{gap:12px}
+.grid>.span3.card{border-top:2px solid var(--accent);min-height:132px}
+.grid>.span3.card>small:first-child{font-weight:700;letter-spacing:.3px}
+.stat{font-size:clamp(28px,4vw,44px);font-variant-numeric:tabular-nums;letter-spacing:-.05em}
+.tag{border-radius:3px;font:10px/1.4 ui-monospace,monospace}
+.bar{background:linear-gradient(0deg,#9c721e,var(--accent));border-radius:2px}
+.bars{height:155px}
+.listitem{border-bottom:1px solid var(--line)}
+.archive-strip{border-color:var(--line);border-left:4px solid var(--accent);background:var(--panel2)}
+.archive-strip span:first-child{color:var(--accent)}
+.leader{min-height:260px;border-top:3px solid var(--line);background:var(--panel);isolation:isolate}
+.leader:before{content:"RECORD / INTERNAL";position:absolute;right:15px;bottom:12px;font:9px monospace;letter-spacing:1px;color:var(--muted);opacity:.65;pointer-events:none;z-index:-1}
+.leader .number{font-size:74px;font-family:ui-monospace,monospace;letter-spacing:-8px;opacity:.25}
+.leader.classified{border:1px solid #957631;border-top:6px solid transparent;border-image:repeating-linear-gradient(135deg,#ffd34e 0 10px,#212121 10px 20px) 6 1 1 1;background:repeating-linear-gradient(135deg,transparent 0 18px,#ffd34e06 18px 36px),var(--panel)}
+.leader.classified:not(.revealed) h2{color:var(--accent);font-size:clamp(19px,3vw,29px)}
+.leader.revealed{border-image:none;border:1px solid var(--accent);border-top:4px solid var(--accent)}
+.leader.prospective{border-color:var(--line)}
+.command-file{border-top:2px solid var(--accent)}
+.chat{border-radius:5px}
+.channels{background:var(--panel2)}
+.channels button.active{background:var(--panel);border-left:3px solid var(--accent)}
+.chathead{background:var(--panel2)}
+.message{border-bottom:1px solid var(--line);padding:14px 5px}
+.message:hover{background:var(--panel2)}
+.message .actions button{border-radius:4px}
+.composer{background:var(--panel2)}
+.dialog{border-radius:6px;border-top:3px solid var(--accent)}
+.toast{border-radius:5px}
+.gate{padding:0;gap:0;min-height:100dvh}
+.gate-art{border:0;border-right:1px solid #705c25;border-radius:0;background:radial-gradient(ellipse at 80% 30%,#443815 0%,#19190f 32%,#101113 75%);min-height:100dvh}
+.gate-art:before{content:"";position:absolute;top:0;left:0;right:0;height:10px;background:repeating-linear-gradient(135deg,#ffd34e 0 12px,#161616 12px 24px)}
+.gate-art .giant{color:#ffdf75;opacity:.17}
+.orbit{border-color:#ffd34e44;animation-duration:50s}
+.orbit:before{background:#ffd34e;box-shadow:none}
+.gate-copy .eyebrow,.gate-copy h1 span,.foot-code span{color:#ffd34e}
+.gate-copy p,.foot-code{color:#c9bd9c}
+.gate-login{background:var(--bg);gap:30px;max-width:760px;width:100%;margin:auto}
+.gate-login h2{font-size:clamp(26px,4vw,36px)}
+.gate-login input{min-height:47px}
+.quickops{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:13px 0}
+.quickops button{text-align:left;display:flex;flex-direction:column;gap:5px;background:var(--panel);padding:14px;border-color:var(--line);min-height:79px}
+.quickops button:hover{border-color:var(--accent)}
+.quickops small{font:10px monospace;color:var(--accent);letter-spacing:1px}
+.quickops b{font-size:15px}
+.ui-filter{margin:12px 0;max-width:340px}
+.focus-mode #shell{grid-template-columns:minmax(0,1fr)}
+.focus-mode #sidebar{display:none}
+.focus-mode main{max-width:1350px}
+footer{font-size:10px}
+@media(max-width:950px){#shell{grid-template-columns:195px minmax(0,1fr)}main{padding:20px}#netlocal{display:none}.quickops{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:680px){#shell,.focus-mode #shell{display:block}.focus-mode #sidebar{display:flex}.gate-art{min-height:220px;height:230px;padding:26px}.gate-login{padding:25px 20px}.gate-copy h1{font-size:42px}.gate-copy{margin:0}.gate-art .giant{font-size:200px}main{padding:16px 12px}header{padding:0 8px;height:57px}.hero{padding:22px;min-height:210px}.hero:before{font-size:8px}.card{padding:14px}.leader{min-height:210px}.quickops{gap:7px}.quickops button{min-height:65px;padding:10px}#focusmode{display:none}.command-brief{grid-template-columns:1fr}.grid>.span3.card{min-height:100px}.stat{font-size:32px}.gate-art:before{height:6px}.header-right{gap:1px}}
+@media(prefers-reduced-motion:reduce){.orbit,.leader.revealed{animation:none!important}}
+
+
+/* 4.1 workflow controls */
+.ux-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 14px}
+.ux-tools>button{font-size:12px;min-height:37px;padding:8px 12px}
+.ux-tools>button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
+.ux-tools>select,.ux-tools>input{width:auto;max-width:100%;font-size:12px;min-height:37px}
+.ux-tools>input{flex:1;min-width:180px;max-width:460px}
+.ux-counter{display:block;font:10px/1.4 ui-monospace,monospace;margin-top:5px;white-space:nowrap}
+.chathead .ux-counter{margin-top:0}
+.composer .ux-counter{text-align:right}
+button:disabled{transform:none}
+@media(max-width:680px){.ux-tools{gap:6px}.ux-tools>button,.ux-tools>select{font-size:11px;min-height:35px;padding:7px}.ux-tools>input{min-width:130px}.chathead .ux-counter{display:none}}
+
+</style></head><body><div id="noise"></div><div id="toast" role="status" aria-live="polite"></div><div id="modal" hidden></div><div id="auth" class="gate"><section class="gate-art"><div class="orbit o1"></div><div class="orbit o2"></div><div class="orbit o3"></div><div class="giant">∞</div><div class="gate-copy"><div class="eyebrow">MIMS / RESTRICTED NETWORK / 004</div><h1>상상에는<br>한계가 없다<span>.</span></h1><p>INFINITY DIRECTORATE<br>무한상상실 중앙정보관리본부</p></div><div class="foot-code">RESTRICTED ACCESS <span>●</span> V5.0</div></section><section class="gate-login"><div class="brand"><span class="mark">∞</span><b>MIMS<span> / 04</span></b></div><div id="gate-content"></div><a href="./" class="public-return">← 공개 홈페이지 돌아가기</a><small>RESTRICTED ARCHIVE · AUTHENTICATED ACCESS ONLY</small></section></div><div id="shell" hidden><aside id="sidebar"><div class="brand"><span class="mark">∞</span><div><b>MIMS<span> / 04</span></b><small>INFINITY DIRECTORATE</small></div></div><div class="side-title">WORKSPACE</div><nav id="nav"></nav><div class="side-bottom"><div id="profile"></div><button id="logout" class="quiet">↪ 로그아웃</button></div></aside><div class="workspace"><header><button id="hamb" class="quiet" aria-label="메뉴">☰</button><div class="crumb">MIMS <span>/</span> <b id="crumb">관제실</b></div><div class="header-right"><button id="palette" class="quiet">⌕ <span>검색</span> <kbd>Ctrl K</kbd></button><span id="netlocal" title="브라우저 네트워크 연결 상태"></span><button id="focusmode" class="quiet" aria-label="집중 모드" aria-pressed="false" title="집중 모드">▣</button><div id="connection" class="signal">● 연결 확인</div><button id="theme" class="quiet" aria-label="테마">◐</button><button id="motion" class="quiet" aria-label="애니메이션 감소">≈</button></div></header><main id="main"></main><footer><span>INFINITY DIRECTORATE / MIMS OS 5.0 / INTERNAL USE</span><span id="clock"></span></footer></div></div><script>
+
+(function(){
+"use strict";
+function ready(){
+ const main=document.getElementById("main"), shell=document.getElementById("shell"), nav=document.getElementById("nav");
+ if(!main||!shell||!nav)return;
+ const focus=document.getElementById("focusmode"), net=document.getElementById("netlocal");
+ function network(){net.textContent=navigator.onLine?"NET / ONLINE":"NET / OFFLINE";net.classList.toggle("offline",!navigator.onLine)}
+ network();window.addEventListener("online",network);window.addEventListener("offline",network);
+ focus.addEventListener("click",()=>{const on=document.body.classList.toggle("focus-mode");focus.setAttribute("aria-pressed",String(on));focus.title=on?"사이드바 복원":"집중 모드";});
+ function enhance(){
+  const hero=main.querySelector(".hero");
+  if(hero&&!main.querySelector(".quickops")){
+   const tools=document.createElement("section");tools.className="quickops";tools.setAttribute("aria-label","빠른 작업");
+   [["chat","01 / COMMS","통신실 열기"],["archive","02 / ARCHIVE","기밀 기록관"],["attendance","03 / ACTIVITY","출석 및 순위"],["suggestion","04 / REPORT","건의함 열기"]].forEach(([page,code,label])=>{
+    const b=document.createElement("button"),s=document.createElement("small"),t=document.createElement("b");b.type="button";s.textContent=code;t.textContent=label;b.append(s,t);b.addEventListener("click",()=>nav.querySelector('[data-go="'+page+'"]')?.click());tools.append(b);
+   });hero.after(tools);
+  }
+  const table=main.querySelector(".table-scroll table");
+  if(table&&!main.querySelector(".ui-filter")){
+   const input=document.createElement("input");input.type="search";input.className="ui-filter";input.placeholder="구성원 / 권한 / 상태 검색";input.setAttribute("aria-label","관리자 구성원 검색");table.closest(".table-scroll").before(input);
+   input.addEventListener("input",()=>{const q=input.value.trim().toLowerCase();table.querySelectorAll("tbody tr").forEach(tr=>{tr.hidden=!tr.textContent.toLowerCase().includes(q)})});
+  }
+ }
+ new MutationObserver(enhance).observe(main,{childList:true,subtree:true});enhance();
+ new MutationObserver(()=>{if(shell.hidden){document.body.classList.remove("focus-mode");focus.setAttribute("aria-pressed","false")}}).observe(shell,{attributes:true,attributeFilter:["hidden"]});
+}
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",ready,{once:true});else ready();
+})();
+
+</script></body></html>
