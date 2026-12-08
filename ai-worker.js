@@ -3,6 +3,7 @@ const CATALOG={'nvidia/nemotron-3-ultra-550b-a55b:free':'top','nvidia/nemotron-3
 const PRICES={top:{xhigh:20,high:15,medium:10},mid:{high:8,medium:7,low:6},low:{high:5,medium:3,low:1}};
 const MODELS=Object.keys(CATALOG);
 function price(model,effort){return Object.hasOwn(CATALOG,model)&&Object.hasOwn(PRICES[CATALOG[model]],effort)?PRICES[CATALOG[model]][effort]:null}
+const fsConfig='https://firestore.googleapis.com/v1/projects/mims-e0e04/databases/(default)/documents/ai_config/openrouter';
 const walletKey=uid=>'wallet:'+uid;
 const emptyWallet=()=>({balance:0,history:[],pending:null});
 function event(w,delta,reason){w.history.unshift({delta,reason,at:Date.now()});w.history=w.history.slice(0,30)}
@@ -51,7 +52,7 @@ export default {async fetch(req,env){
   if(!target.ok)return fail('대상 계정 확인 실패',403);
   const fields=(await target.json()).fields||{};if(fields.id?.stringValue!==body.target||fields.status?.stringValue!=='approved')return fail('승인된 구성원만 지급 가능합니다.');
  }
- try{return await env.AI_STATE.get(env.AI_STATE.idFromName('mims-ai-v1')).fetch('https://internal'+url.pathname,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({who,method:req.method,body})})}catch{return fail('AI 서버 연결 오류',503)}
+ try{return await env.AI_STATE.get(env.AI_STATE.idFromName('mims-ai-v1')).fetch('https://internal'+url.pathname,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({who,method:req.method,body,adminAuth:url.pathname==='/config'?req.headers.get('Authorization'):null})})}catch{return fail('AI 서버 연결 오류',503)}
 }};
 export class AIState{
  constructor(ctx,env){this.ctx=ctx;this.env=env}
@@ -59,8 +60,8 @@ export class AIState{
  async encrypt(key){const iv=crypto.getRandomValues(new Uint8Array(12)),data=await crypto.subtle.encrypt({name:'AES-GCM',iv},await this.cryptoKey(),new TextEncoder().encode(key));return {iv:Array.from(iv),data:Array.from(new Uint8Array(data))}}
  async decrypt(obj){return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:new Uint8Array(obj.iv)},await this.cryptoKey(),new Uint8Array(obj.data)))}
  async fetch(req){
-  const path=new URL(req.url).pathname,{who,method,body}=await req.json();
-  if(path==='/status'){const c=await this.ctx.storage.get('config');return json({version:7,configured:!!c,model:MODELS.includes(c?.model)?c.model:MODELS[0],shared:true})}
+  const path=new URL(req.url).pathname,{who,method,body,adminAuth}=await req.json();
+  if(path==='/status'){const c=await this.ctx.storage.get('config');return json({version:7,configured:!!c?.key||Object.keys(c?.overrides||{}).length>0,model:MODELS.includes(c?.model)?c.model:MODELS[0],shared:true,models:MODELS,prices:PRICES,overrides:MODELS.filter(m=>!!c?.overrides?.[m])})}
   if(path==='/wallet'){const w=await this.ctx.storage.transaction(async tx=>{const k=walletKey(who.uid),v=recover(await tx.get(k)||emptyWallet());await tx.put(k,v);return v});return json({balance:w.balance,history:w.history,pending:!!w.pending})}
   if(path==='/grant'){
    if(!who.admin)return fail('관리자 전용',403);
@@ -68,22 +69,30 @@ export class AIState{
    const v=await this.ctx.storage.transaction(async tx=>{const k=walletKey(target),w=recover(await tx.get(k)||emptyWallet());if(w.balance+amount<0||w.balance+amount+(w.pending?.cost||0)>1000000)return null;w.balance+=amount;event(w,amount,amount>0?'관리자 지급':'관리자 회수');await tx.put(k,w);return w.balance});
    return v===null?fail('잔액 범위 초과'):json({balance:v})
   }
-  if(path==='/quota'){if(!who.admin)return fail('관리자 전용',403);const cfg=await this.ctx.storage.get('config');if(!cfg)return fail('키 미등록',400);try{const k=await this.decrypt(cfg.key);const r=await fetch('https://openrouter.ai/api/v1/key',{headers:{Authorization:'Bearer '+k},signal:AbortSignal.timeout(12000)});if(!r.ok)return fail('OpenRouter 키 조회 실패 ('+r.status+')',502);const q=(await r.json()).data?.free_model_daily_requests;return json({quota:q&&Number.isFinite(q.limit)?{used:q.used,limit:q.limit,remaining:q.remaining}:null})}catch{return fail('키 조회 연결 오류',502)}}
+  if(path==='/quota'){if(!who.admin)return fail('관리자 전용',403);const cfg=await this.ctx.storage.get('config');if(!cfg)return fail('키 미등록',400);try{const k=await this.decrypt(cfg.key||Object.values(cfg.overrides||{})[0]);const r=await fetch('https://openrouter.ai/api/v1/key',{headers:{Authorization:'Bearer '+k},signal:AbortSignal.timeout(12000)});if(!r.ok)return fail('OpenRouter 키 조회 실패 ('+r.status+')',502);const q=(await r.json()).data?.free_model_daily_requests;return json({quota:q&&Number.isFinite(q.limit)?{used:q.used,limit:q.limit,remaining:q.remaining}:null})}catch{return fail('키 조회 연결 오류',502)}}
   if(path==='/config'){
-   if(!who.admin)return fail('관리자 전용',403);
-   if(method==='DELETE'){await this.ctx.storage.delete('config');return json({configured:false})}
-   if(!MODELS.includes(body.model))return fail('무료 모델만 선택 가능합니다.');
+   if(!who.admin||!adminAuth)return fail('관리자 전용',403);
    const old=await this.ctx.storage.get('config');
-   if(body.key&&!keyValid(body.key))return fail('OpenRouter API 키 형식을 확인하세요.');
-   if(!body.key&&!old)return fail('API 키를 입력하세요.');
-   let encrypted;try{encrypted=body.key?await this.encrypt(body.key):old.key}catch{return fail('서버 암호화 설정 오류',503)}
-   await this.ctx.storage.put('config',{key:encrypted,model:body.model});return json({configured:true,model:body.model})
+   const scope=body.scope||'shared';if(scope!=='shared'&&!MODELS.includes(scope))return fail('모델 범위 오류');
+   let next={key:old?.key||null,model:MODELS.includes(body.model)?body.model:(MODELS.includes(old?.model)?old.model:MODELS[0]),overrides:{...(old?.overrides||{})}};
+   if(method==='DELETE'){if(scope==='shared')next.key=null;else delete next.overrides[scope]}
+   else{
+    if(!MODELS.includes(body.model))return fail('무료 모델만 선택 가능합니다.');
+    if(body.key&&!keyValid(body.key))return fail('OpenRouter API 키 형식을 확인하세요.');
+    if(body.key){let encrypted;try{encrypted=await this.encrypt(body.key)}catch{return fail('서버 암호화 설정 오류',503)}if(scope==='shared')next.key=encrypted;else next.overrides[scope]=encrypted}
+    else if(scope==='shared'?!next.key:!next.overrides[scope])return fail('API 키를 입력하세요.');
+   }
+   // Firestore receives only ciphertext and the public model catalog. The encryption secret stays in Worker secrets.
+   const payload={fields:{version:{integerValue:'7'},model:{stringValue:next.model},models:{arrayValue:{values:MODELS.map(m=>({stringValue:m}))}},encrypted:{stringValue:JSON.stringify({key:next.key,overrides:next.overrides})}}};
+   const mirror=await fetch(fsConfig,{method:'PATCH',headers:{Authorization:adminAuth,'Content-Type':'application/json'},body:JSON.stringify(payload)});
+   if(!mirror.ok)return fail('Firestore 암호화 키 저장 실패 · V7 보안 규칙을 먼저 게시하세요.',502);
+   await this.ctx.storage.put('config',next);return json({configured:!!next.key||Object.keys(next.overrides).length>0,model:next.model,overrides:Object.keys(next.overrides)})
   }
   if(path!=='/generate')return fail('잘못된 요청',404);
   const {task,text,consent,publicOnly,history,model,effort}=body;const cost=price(model,effort);if(cost===null)return fail('모델 또는 노력 단계가 올바르지 않습니다.');
   if(!(task==='conversation'||Object.hasOwn(TASKS,task))||typeof text!=='string'||!text.trim()||text.length>10000||consent!==true)return fail('입력 및 외부 전송 동의를 확인하세요.');if(task==='conversation'&&!validateConversation(text,history))return fail('대화 맥락의 형식 또는 길이를 확인하세요.');
   const cfg=await this.ctx.storage.get('config');if(!cfg)return fail('관리자가 AI 키를 설정해야 합니다.',503);
-  let key;try{key=await this.decrypt(cfg.key)}catch{return fail('서버 키 설정 오류',503)}
+  let key;try{const encrypted=cfg.overrides?.[model]||cfg.key;if(!encrypted)return fail('선택 모델의 API 키가 등록되지 않았습니다.',503);key=await this.decrypt(encrypted)}catch{return fail('서버 키 설정 오류',503)}
   const requestId=crypto.randomUUID(),wk=walletKey(who.uid),day=new Date().toISOString().slice(0,10);
   const reserve=await this.ctx.storage.transaction(async tx=>{
    const w=recover(await tx.get(wk)||emptyWallet());if(w.pending)return {error:'이미 처리 중인 질문이 있습니다.',status:409};if(w.balance<cost){await tx.put(wk,w);return {error:'AI 토큰 부족 · 관리자에게 지급을 요청하세요.',status:402}}
