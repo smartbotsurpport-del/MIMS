@@ -53,6 +53,79 @@ service cloud.firestore {
     && str(request.resource.data.encrypted,30000);
    allow delete: if active() && admin() && k=='openrouter';
   }
+
+  // V7.1 serverless shared AI. Keys become visible to eligible clients; this is not a secret proxy.
+  function aiConfig(){return /databases/$(database)/documents/ai_client_config/main;}
+  function aiWallet(u){return /databases/$(database)/documents/ai_wallets/$(u);}
+  function aiLog(u,k){return /databases/$(database)/documents/ai_wallets/$(u)/transactions/$(k);}
+  function aiModels(){return ['nvidia/nemotron-3-ultra-550b-a55b:free','nvidia/nemotron-3.5-super-vl:free','google/gemma-4-31b-it:free','nvidia/nemotron-3.5-lightning:free'];}
+  function aiCost(m,e){
+   return m in ['nvidia/nemotron-3-ultra-550b-a55b:free','nvidia/nemotron-3.5-super-vl:free'] ? (e=='xhigh'?20:e=='high'?15:e=='medium'?10:0)
+    : m=='google/gemma-4-31b-it:free' ? (e=='high'?8:e=='medium'?7:e=='low'?6:0)
+    : m=='nvidia/nemotron-3.5-lightning:free' ? (e=='high'?5:e=='medium'?3:e=='low'?1:0) : 0;
+  }
+  function aiKeyReady(m){return exists(aiConfig()) && get(aiConfig()).data.enabled==true && (get(aiConfig()).data.shared==true || m in get(aiConfig()).data.overrides);}
+  function aiRecentSpend(k){
+   let w=get(aiWallet(uid())).data;
+   return w.last_kind=='spend' && w.updated_at>request.time-duration.value(300,'s')
+    && ((k==w.last_model && k in get(aiConfig()).data.overrides) || (k=='shared' && get(aiConfig()).data.shared==true && !(w.last_model in get(aiConfig()).data.overrides)));
+  }
+  match /ai_client_config/{k} {
+   allow get: if active() && k=='main';
+   allow create,update: if active() && admin() && k=='main'
+    && request.resource.data.keys().hasOnly(['enabled','shared','overrides','model'])
+    && request.resource.data.keys().hasAll(['enabled','shared','overrides','model'])
+    && request.resource.data.enabled is bool && request.resource.data.shared is bool
+    && request.resource.data.overrides is list && request.resource.data.overrides.hasOnly(aiModels())
+    && request.resource.data.overrides.size()<=4 && request.resource.data.model in aiModels();
+  }
+  match /ai_client_keys/{k} {
+   allow get: if active() && (k=='shared'||k in aiModels()) && (admin() || (exists(aiConfig()) && get(aiConfig()).data.enabled==true && exists(aiWallet(uid())) && aiRecentSpend(k)));
+   allow create,update: if active() && admin() && (k=='shared'||k in aiModels())
+    && request.resource.data.keys().hasOnly(['key']) && request.resource.data.key is string
+    && request.resource.data.key.matches('sk-or-v1-[A-Za-z0-9_-]{20,200}');
+   allow delete: if active() && admin() && (k=='shared'||k in aiModels());
+  }
+  function aiWalletShape(d){
+   return d.keys().hasOnly(['balance','last_id','last_delta','last_kind','last_model','last_effort','last_actor','updated_at'])
+    && d.balance is int && d.balance>=0 && d.balance<=1000000
+    && d.last_id is string && d.last_id.matches('[a-f0-9-]{36}')
+    && d.last_delta is int && d.last_actor==uid() && d.updated_at==request.time;
+  }
+  function aiGrantValid(d,u,old){
+   return admin() && get(profile(u)).data.status=='approved' && d.last_kind=='grant'
+    && d.last_delta!=0 && d.last_delta>=-100000 && d.last_delta<=100000
+    && d.last_model=='' && d.last_effort=='' && d.balance==old+d.last_delta;
+  }
+  function aiSpendValid(d,u,old){
+   let cost=aiCost(d.last_model,d.last_effort);
+   return u==uid() && d.last_kind=='spend' && cost>0 && aiKeyReady(d.last_model)
+    && d.last_delta==-cost && d.balance==old-cost;
+  }
+  function aiLogMatches(d,u){
+   let l=getAfter(aiLog(u,d.last_id)).data;
+   return !exists(aiLog(u,d.last_id)) && l.delta==d.last_delta && l.kind==d.last_kind
+    && l.model==d.last_model && l.effort==d.last_effort && l.actor==d.last_actor && l.at==request.time;
+  }
+  match /ai_wallets/{u} {
+   allow get: if active() && (u==uid()||admin());
+   allow create: if active() && aiWalletShape(request.resource.data)
+    && aiGrantValid(request.resource.data,u,0) && aiLogMatches(request.resource.data,u);
+   allow update: if active() && aiWalletShape(request.resource.data)
+    && (aiGrantValid(request.resource.data,u,resource.data.balance)||aiSpendValid(request.resource.data,u,resource.data.balance))
+    && aiLogMatches(request.resource.data,u);
+   match /transactions/{k} {
+    allow get,list: if active() && (u==uid()||admin());
+    allow create: if active() && (u==uid()||admin())
+     && request.resource.data.keys().hasOnly(['delta','kind','model','effort','actor','at'])
+     && request.resource.data.actor==uid() && request.resource.data.at==request.time
+     && getAfter(aiWallet(u)).data.last_id==k && getAfter(aiWallet(u)).data.updated_at==request.time
+     && getAfter(aiWallet(u)).data.last_delta==request.resource.data.delta
+     && getAfter(aiWallet(u)).data.last_kind==request.resource.data.kind
+     && getAfter(aiWallet(u)).data.last_model==request.resource.data.model
+     && getAfter(aiWallet(u)).data.last_effort==request.resource.data.effort;
+   }
+  }
   match /profiles/{u} {
    allow get: if signed() && (uid()==u || (active() && (admin() || resource.data.status=='approved')));
    allow list: if active() && (admin() || resource.data.status=='approved');
