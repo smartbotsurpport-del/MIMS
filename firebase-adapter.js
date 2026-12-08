@@ -70,6 +70,7 @@ window.MIMS_FIREBASE={
  from:table=>({select:(_,opts)=>new Q(table,opts)}),
  rpc:(fn,args)=>wrap(()=>handlers[fn](args||{})),
  auth:{
+  getIdToken:async()=>{if(!auth.currentUser||auth.currentUser.isAnonymous)throw Error('로그인이 필요합니다.');return auth.currentUser.getIdToken()},
   getSession:async()=>({data:{session:auth.currentUser?{user:{id:uid(),email:auth.currentUser.email}}:null}}),
   signUp:({email,password,options})=>wrap(async()=>{const c=await createUserWithEmailAndPassword(auth,email,password);await updateProfile(c.user,{displayName:options?.data?.nickname||'신규 회원'});await ensureProfile(options?.data?.nickname);await sendEmailVerification(c.user).catch(()=>{});await signOut(auth);return c.user}),
   signInWithPassword:({email,password})=>wrap(async()=>{const c=await signInWithEmailAndPassword(auth,email,password);await ensureProfile();return c.user}),
