@@ -89,43 +89,56 @@ service cloud.firestore {
    allow delete: if active() && admin() && k in aiKeyScopes();
   }
   function aiWalletShape(d){
-   return d.keys().hasOnly(['balance','last_id','last_delta','last_kind','last_model','last_effort','last_actor','updated_at'])
+   return d.keys().hasOnly(['balance','last_id','last_delta','last_kind','last_model','last_effort','last_actor','updated_at','refund_of'])
     && d.balance is int && d.balance>=0 && d.balance<=1000000
-    && d.last_id is string && d.last_id.matches('[a-f0-9-]{36}')
+    && d.last_id is string && d.last_id.matches('(r-)?[a-f0-9-]{36}')
     && d.last_delta is int && d.last_actor==uid() && d.updated_at==request.time;
   }
   function aiGrantValid(d,u,old){
-   return admin() && get(profile(u)).data.status=='approved' && d.last_kind=='grant'
+   return admin() && get(profile(u)).data.status=='approved' && d.last_kind=='grant' && d.last_id.matches('[a-f0-9-]{36}') && d.get('refund_of','')==''
     && d.last_delta!=0 && d.last_delta>=-100000 && d.last_delta<=100000
     && d.last_model=='' && d.last_effort=='' && d.balance==old+d.last_delta;
   }
   function aiSpendValid(d,u,old){
    let cost=aiCost(d.last_model,d.last_effort);
-   return u==uid() && d.last_kind=='spend' && cost>0 && aiKeyReady(d.last_model)
+   return u==uid() && d.last_kind=='spend' && d.last_id.matches('[a-f0-9-]{36}') && d.get('refund_of','')=='' && cost>0 && aiKeyReady(d.last_model)
     && d.last_delta==-cost && d.balance==old-cost;
+  }
+  // Client-reported failures cannot be independently verified without a trusted relay.
+  // Each original spend can be refunded exactly once, for its original amount only.
+  function aiRefundValid(d,u,old){
+   let original=d.get('refund_of','');
+   let l=get(aiLog(u,original)).data;
+   return u==uid() && d.last_kind=='refund' && original is string
+    && original.matches('[a-f0-9-]{36}') && d.last_id=='r-'+original
+    && l.kind=='spend' && l.actor==uid() && l.delta<0
+    && l.at>request.time-duration.value(1800,'s')
+    && d.last_delta==-l.delta && d.last_model==l.model && d.last_effort==l.effort
+    && d.balance==old+d.last_delta;
   }
   function aiLogMatches(d,u){
    let l=getAfter(aiLog(u,d.last_id)).data;
    return !exists(aiLog(u,d.last_id)) && l.delta==d.last_delta && l.kind==d.last_kind
-    && l.model==d.last_model && l.effort==d.last_effort && l.actor==d.last_actor && l.at==request.time;
+    && l.model==d.last_model && l.effort==d.last_effort && l.actor==d.last_actor && l.at==request.time && l.get('refund_of','')==d.get('refund_of','');
   }
   match /ai_wallets/{u} {
    allow get: if active() && (u==uid()||admin());
    allow create: if active() && aiWalletShape(request.resource.data)
     && aiGrantValid(request.resource.data,u,0) && aiLogMatches(request.resource.data,u);
    allow update: if active() && aiWalletShape(request.resource.data)
-    && (aiGrantValid(request.resource.data,u,resource.data.balance)||aiSpendValid(request.resource.data,u,resource.data.balance))
+    && (aiGrantValid(request.resource.data,u,resource.data.balance)||aiSpendValid(request.resource.data,u,resource.data.balance)||aiRefundValid(request.resource.data,u,resource.data.balance))
     && aiLogMatches(request.resource.data,u);
    match /transactions/{k} {
     allow get,list: if active() && (u==uid()||admin());
     allow create: if active() && (u==uid()||admin())
-     && request.resource.data.keys().hasOnly(['delta','kind','model','effort','actor','at'])
+     && request.resource.data.keys().hasOnly(['delta','kind','model','effort','actor','at','refund_of'])
      && request.resource.data.actor==uid() && request.resource.data.at==request.time
      && getAfter(aiWallet(u)).data.last_id==k && getAfter(aiWallet(u)).data.updated_at==request.time
      && getAfter(aiWallet(u)).data.last_delta==request.resource.data.delta
      && getAfter(aiWallet(u)).data.last_kind==request.resource.data.kind
      && getAfter(aiWallet(u)).data.last_model==request.resource.data.model
-     && getAfter(aiWallet(u)).data.last_effort==request.resource.data.effort;
+     && getAfter(aiWallet(u)).data.last_effort==request.resource.data.effort
+     && getAfter(aiWallet(u)).data.get('refund_of','')==request.resource.data.get('refund_of','');
    }
   }
   match /profiles/{u} {
