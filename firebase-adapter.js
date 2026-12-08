@@ -41,7 +41,33 @@ const log=(b,action,detail)=>b.set(D('audit',nowId()),{actor:uid(),action,detail
 const M=(id)=>D('channels',currentChannel,'messages',id);
 const validMedia=v=>typeof v==='string'&&v.length<=220000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(v);
 const mediaRef=(cid,mid)=>D('channels',cid,'media',mid);
+
+const aiIds={'nvidia/nemotron-3-ultra-550b-a55b:free':'ultra','nvidia/nemotron-3.5-super-vl:free':'super-vl','google/gemma-4-31b-it:free':'gemma','nvidia/nemotron-3.5-lightning:free':'lightning'};
+const aiDefault=()=>({enabled:false,shared:false,overrides:[],model:'nvidia/nemotron-3.5-super-vl:free'});
+const aiCfg=()=>D('ai_client_config','main'),aiW=u=>D('ai_wallets',u),aiK=m=>D('ai_client_keys',m==='shared'?'shared':aiIds[m]);
+const aiCost=(m,e)=>({'ultra':{xhigh:20,high:15,medium:10},'super-vl':{xhigh:20,high:15,medium:10},gemma:{high:8,medium:7,low:6},lightning:{high:5,medium:3,low:1}}[aiIds[m]]?.[e]||0);
+async function aiChange(target,delta,kind,model='',effort=''){
+ const actor=uid(),id=crypto.randomUUID(),ref=aiW(target);
+ return runTransaction(db,async t=>{
+  if(uid()!==actor)throw Error('로그인 변경');
+  const snap=await t.get(ref),old=snap.exists()?snap.data().balance:0,next=old+delta;
+  if(!Number.isSafeInteger(next)||next<0||next>1000000)throw Error(next<0?'AI 토큰 부족':'잔액 범위 초과');
+  t.set(ref,{balance:next,last_id:id,last_delta:delta,last_kind:kind,last_model:model,last_effort:effort,last_actor:actor,updated_at:stamp()});
+  t.set(D('ai_wallets',target,'transactions',id),{delta,kind,model,effort,actor,at:stamp()});
+  return next;
+ });
+}
+
 const handlers={
+ async ai_status(){const c=await get(aiCfg())||aiDefault();return {...c,version:71,configured:c.enabled&&(c.shared||c.overrides.length>0)}},
+ async ai_wallet(){const u=uid(),w=await get(aiW(u));const history=await all(C('ai_wallets',u,'transactions'),orderBy('at','desc'),limit(30));return {balance:w?.balance||0,pending:false,history:history.map(x=>({delta:x.delta,at:x.at,reason:x.kind==='spend'?'AI 질문 · '+x.model+' / '+x.effort:x.delta>0?'관리자 지급':'관리자 회수'}))}},
+ async ai_grant({target,amount}){if(!isAdmin(await own()))throw Error('관리자 전용');if(typeof target!=='string'||!Number.isSafeInteger(amount)||!amount||Math.abs(amount)>100000)throw Error('수량 확인');return {balance:await aiChange(target,amount,'grant')}},
+ async ai_config({key,scope='shared',model,enabled,remove=false}){if(!isAdmin(await own()))throw Error('관리자 전용');if(scope!=='shared'&&!Object.hasOwn(aiIds,scope))throw Error('모델 범위 오류');if(!Object.hasOwn(aiIds,model)||typeof enabled!=='boolean')throw Error('설정 오류');if(key&&!/^sk-or-v1-[A-Za-z0-9_-]{20,200}$/.test(key))throw Error('키 형식 오류');
+  await runTransaction(db,async t=>{const snap=await t.get(aiCfg()),c=snap.exists()?snap.data():aiDefault();let next={...c,model,enabled};if(remove){t.delete(aiK(scope));if(scope==='shared')next.shared=false;else next.overrides=next.overrides.filter(m=>m!==scope)}else if(key){t.set(aiK(scope),{key});if(scope==='shared')next.shared=true;else next.overrides=[...new Set([...next.overrides,scope])]}if(!next.shared&&!next.overrides.length)next.enabled=false;t.set(aiCfg(),next)});return true},
+ async ai_admin_key({scope='shared'}){if(!isAdmin(await own()))throw Error('관리자 전용');if(scope!=='shared'&&!Object.hasOwn(aiIds,scope))throw Error('모델 범위 오류');return (await get(aiK(scope)))?.key||null},
+ async ai_spend({model,effort}){const c=await get(aiCfg()),cost=aiCost(model,effort);if(!c?.enabled||!cost||(!c.shared&&!c.overrides.includes(model)))throw Error('선택 모델의 공용 키가 활성화되지 않았습니다.');const balance=await aiChange(uid(),-cost,'spend',model,effort);return {balance,cost,scope:c.overrides.includes(model)?model:'shared'}},
+ async ai_get_key({scope}){if(scope!=='shared'&&!Object.hasOwn(aiIds,scope))throw Error('모델 범위 오류');const value=await get(aiK(scope));if(!value?.key)throw Error('공용 API 키가 없습니다. 관리자에게 문의하세요.');return value.key},
+
  async read_chat_image({cid,mid}){const v=await get(mediaRef(cid,mid));return v&&validMedia(v.data)?v.data:null},
  async read_archive_image({generation}){if(![1,2,3,4].includes(generation))throw Error('잘못된 기록');const v=await get(D('leader_media',generation));return v&&validMedia(v.data)?v.data:null},
  async save_archive_image({generation,image}){const p=await own();if(p?.role!=='root'||p?.status!=='approved')throw Error('ROOT 전용 기능');if(![1,2,3,4].includes(generation)||!validMedia(image))throw Error('이미지 형식 또는 크기 오류');await setDoc(D('leader_media',generation),{data:image,updated_by:uid(),updated_at:stamp()})},
