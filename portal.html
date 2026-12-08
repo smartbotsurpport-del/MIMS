@@ -1,4 +1,4 @@
-<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#0d0e0f"><title>MIMS 5.0 / MEMBER PORTAL</title><link rel="stylesheet" href="styles.css?v=6"><script src="config.js"></script><script defer src="app.js?v=10"></script><style>
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#0d0e0f"><title>MIMS 6.0 / OPERATIONS CORE</title><link rel="stylesheet" href="styles.css?v=6"><script src="config.js"></script><script defer src="app.js?v=11"></script><style>
 .public-return{color:var(--accent);font-size:13px;text-decoration:none}.application-card{overflow-wrap:anywhere}.application-card dt{font-size:11px;color:var(--muted);margin-top:10px}.application-card dd{margin:3px 0 8px;white-space:pre-wrap}.application-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.application-tools input,.application-tools select{width:auto;max-width:100%}
 
 
@@ -116,7 +116,49 @@ footer{font-size:10px}
 button:disabled{transform:none}
 @media(max-width:680px){.ux-tools{gap:6px}.ux-tools>button,.ux-tools>select{font-size:11px;min-height:35px;padding:7px}.ux-tools>input{min-width:130px}.chathead .ux-counter{display:none}}
 
-</style></head><body><div id="noise"></div><div id="toast" role="status" aria-live="polite"></div><div id="modal" hidden></div><div id="auth" class="gate"><section class="gate-art"><div class="orbit o1"></div><div class="orbit o2"></div><div class="orbit o3"></div><div class="giant">∞</div><div class="gate-copy"><div class="eyebrow">MIMS / RESTRICTED NETWORK / 004</div><h1>상상에는<br>한계가 없다<span>.</span></h1><p>INFINITY DIRECTORATE<br>무한상상실 중앙정보관리본부</p></div><div class="foot-code">RESTRICTED ACCESS <span>●</span> V5.0</div></section><section class="gate-login"><div class="brand"><span class="mark">∞</span><b>MIMS<span> / 04</span></b></div><div id="gate-content"></div><a href="./" class="public-return">← 공개 홈페이지 돌아가기</a><small>RESTRICTED ARCHIVE · AUTHENTICATED ACCESS ONLY</small></section></div><div id="shell" hidden><aside id="sidebar"><div class="brand"><span class="mark">∞</span><div><b>MIMS<span> / 04</span></b><small>INFINITY DIRECTORATE</small></div></div><div class="side-title">WORKSPACE</div><nav id="nav"></nav><div class="side-bottom"><div id="profile"></div><button id="logout" class="quiet">↪ 로그아웃</button></div></aside><div class="workspace"><header><button id="hamb" class="quiet" aria-label="메뉴">☰</button><div class="crumb">MIMS <span>/</span> <b id="crumb">관제실</b></div><div class="header-right"><button id="palette" class="quiet">⌕ <span>검색</span> <kbd>Ctrl K</kbd></button><span id="netlocal" title="브라우저 네트워크 연결 상태"></span><button id="focusmode" class="quiet" aria-label="집중 모드" aria-pressed="false" title="집중 모드">▣</button><div id="connection" class="signal">● 연결 확인</div><button id="theme" class="quiet" aria-label="테마">◐</button><button id="motion" class="quiet" aria-label="애니메이션 감소">≈</button></div></header><main id="main"></main><footer><span>INFINITY DIRECTORATE / MIMS OS 5.0 / INTERNAL USE</span><span id="clock"></span></footer></div></div><script>
+
+/* V6 / operational design */
+body:not(.light){--bg:#0c0d0e;--panel:#151719;--panel2:#1f2224;--line:#373a3b;--accent:#ffda56;--muted:#adaea6}
+#shell{grid-template-columns:260px minmax(0,1fr)}
+aside{gap:13px;padding:20px 12px}aside .brand{padding-bottom:16px}
+nav{gap:3px}nav button{min-height:38px;font-size:13px}
+nav button[data-go="desk"],nav button[data-go="inbox"],nav button[data-go="calendar"]{background:var(--panel2)}
+nav button[data-go="applications"],nav button[data-go="admin"]{border-top:1px solid var(--line)}
+nav button[data-go="applications"]{margin-top:12px}
+.pagehead{padding-bottom:22px}.pagehead .eyebrow{letter-spacing:2.5px}.pagehead h1{font-weight:850}
+.hero{min-height:270px;background:radial-gradient(ellipse at 86% 40%,#63511b55,transparent 53%),linear-gradient(110deg,#17191b,#232017);padding:32px}
+.hero:after{content:"∞";color:#ffd34e25;font-size:340px;right:10%;top:-14%}
+.hero:before{content:"MIMS–06 / OPERATIONS CORE"}
+.hero h1{font-size:clamp(38px,6vw,75px);font-weight:900}
+.card{transition:border-color .18s;background:var(--panel)}
+.card:hover{border-color:color-mix(in srgb,var(--accent) 30%,var(--line))}
+.card h2{font-size:20px}
+.desk-intro{display:flex;justify-content:space-between;align-items:center;gap:18px;padding:24px;border:1px solid var(--line);border-left:4px solid var(--accent);background:var(--panel2)}
+.desk-intro h2{font-size:clamp(22px,4vw,36px);margin:8px 0}
+.v6-task{padding:8px 0;border-bottom:1px solid var(--line)}
+.v6-task label{margin:0;color:var(--text);font-size:13px;cursor:pointer;overflow-wrap:anywhere}
+.v6-task input{width:18px;height:18px;accent-color:var(--accent);flex:none}
+.task-done{text-decoration:line-through;opacity:.5}
+.inbox-row{border:1px solid var(--line);border-left:3px solid var(--line);margin:9px 0;padding:16px;overflow-wrap:anywhere}
+.inbox-row.unread{border-left-color:var(--accent);background:var(--panel2)}
+.inbox-row h3{margin-top:10px;font-size:17px}
+.inbox-row .bodytext{max-height:180px;overflow:auto}
+.v6-calendar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;margin-top:18px}
+.cal-week{color:var(--muted);text-align:center;padding:8px;font-size:11px}
+.cal-day{display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;min-height:76px;background:var(--bg);padding:9px;border-radius:3px;min-width:0}
+.cal-day small{color:var(--accent);font-size:10px}
+.cal-day.today{border-color:var(--accent)}.cal-day.selected{background:var(--panel2);box-shadow:inset 0 0 0 1px var(--accent);color:var(--accent)}
+.recruit-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0}
+.recruit-stat{text-align:left;border-top:2px solid var(--accent);padding:14px;min-width:0}
+.recruit-stat .stat{font-size:36px}.recruit-stat small{white-space:normal}
+.chat-date{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:11px;padding:14px 0}
+.chat-date:before,.chat-date:after{content:"";height:1px;background:var(--line);flex:1}
+.message.own-message{background:color-mix(in srgb,var(--accent) 5%,var(--panel));border-left:2px solid var(--accent);padding-left:9px}
+.v6-bottom-nav{display:none}
+@media(max-width:950px){#shell{grid-template-columns:200px minmax(0,1fr)}}
+@media(max-width:680px){#shell{display:block}.hero{min-height:220px;padding:20px}.hero:after{font-size:250px;right:0}.desk-intro{padding:17px;align-items:flex-start;flex-direction:column}.cal-day{min-height:52px;padding:5px;font-size:12px}.cal-day small{font-size:9px}.v6-calendar{gap:3px}.calendar-head button{padding:7px}.calendar-head h2{font-size:16px}.recruit-stats{gap:5px}.recruit-stat{padding:9px}.recruit-stat .stat{font-size:26px}.recruit-stat small{font-size:10px}.v6-bottom-nav{display:grid;grid-template-columns:repeat(4,1fr);position:fixed;bottom:0;left:0;right:0;z-index:4;border-top:1px solid var(--line);background:var(--panel);padding:4px 5px max(4px,env(safe-area-inset-bottom));gap:3px}.v6-bottom-nav button{border:0;background:transparent;color:var(--muted);font-size:10px;padding:7px 2px;display:flex;flex-direction:column;align-items:center;gap:2px}.v6-bottom-nav button span{font-size:18px;color:var(--accent)}.workspace{padding-bottom:64px}#shell[hidden] .v6-bottom-nav{display:none}.chat{height:calc(100dvh - 280px)}}
+
+</style></head><body><div id="noise"></div><div id="toast" role="status" aria-live="polite"></div><div id="modal" hidden></div><div id="auth" class="gate"><section class="gate-art"><div class="orbit o1"></div><div class="orbit o2"></div><div class="orbit o3"></div><div class="giant">∞</div><div class="gate-copy"><div class="eyebrow">MIMS / RESTRICTED NETWORK / 006</div><h1>상상에는<br>한계가 없다<span>.</span></h1><p>INFINITY DIRECTORATE<br>무한상상실 중앙정보관리본부</p></div><div class="foot-code">RESTRICTED ACCESS <span>●</span> V6.0</div></section><section class="gate-login"><div class="brand"><span class="mark">∞</span><b>MIMS<span> / 06</span></b></div><div id="gate-content"></div><a href="./" class="public-return">← 공개 홈페이지 돌아가기</a><small>RESTRICTED ARCHIVE · AUTHENTICATED ACCESS ONLY</small></section></div><div id="shell" hidden><aside id="sidebar"><div class="brand"><span class="mark">∞</span><div><b>MIMS<span> / 06</span></b><small>INFINITY DIRECTORATE</small></div></div><div class="side-title">WORKSPACE</div><nav id="nav"></nav><div class="side-bottom"><div id="profile"></div><button id="logout" class="quiet">↪ 로그아웃</button></div></aside><div class="workspace"><header><button id="hamb" class="quiet" aria-label="메뉴">☰</button><div class="crumb">MIMS <span>/</span> <b id="crumb">관제실</b></div><div class="header-right"><button id="palette" class="quiet">⌕ <span>검색</span> <kbd>Ctrl K</kbd></button><span id="netlocal" title="브라우저 네트워크 연결 상태"></span><button id="focusmode" class="quiet" aria-label="집중 모드" aria-pressed="false" title="집중 모드">▣</button><div id="connection" class="signal">● 연결 확인</div><button id="theme" class="quiet" aria-label="테마">◐</button><button id="motion" class="quiet" aria-label="애니메이션 감소">≈</button></div></header><main id="main"></main><footer><span>INFINITY DIRECTORATE / MIMS OS 6.0 / INTERNAL USE</span><span id="clock"></span></footer><div class="v6-bottom-nav" aria-label="빠른 메뉴"><button data-mobile-page="home"><span>◈</span>홈</button><button data-mobile-page="desk"><span>▰</span>내 작업실</button><button data-mobile-page="chat"><span>✳</span>채팅</button><button data-mobile-page="inbox"><span>◉</span>알림</button></div></div></div><script>
 
 (function(){
 "use strict";
@@ -125,13 +167,14 @@ function ready(){
  if(!main||!shell||!nav)return;
  const focus=document.getElementById("focusmode"), net=document.getElementById("netlocal");
  function network(){net.textContent=navigator.onLine?"NET / ONLINE":"NET / OFFLINE";net.classList.toggle("offline",!navigator.onLine)}
+ document.querySelectorAll("[data-mobile-page]").forEach(b=>b.addEventListener("click",()=>nav.querySelector('[data-go="'+b.dataset.mobilePage+'"]')?.click()));
  network();window.addEventListener("online",network);window.addEventListener("offline",network);
  focus.addEventListener("click",()=>{const on=document.body.classList.toggle("focus-mode");focus.setAttribute("aria-pressed",String(on));focus.title=on?"사이드바 복원":"집중 모드";});
  function enhance(){
   const hero=main.querySelector(".hero");
   if(hero&&!main.querySelector(".quickops")){
    const tools=document.createElement("section");tools.className="quickops";tools.setAttribute("aria-label","빠른 작업");
-   [["chat","01 / COMMS","통신실 열기"],["archive","02 / ARCHIVE","기밀 기록관"],["attendance","03 / ACTIVITY","출석 및 순위"],["suggestion","04 / REPORT","건의함 열기"]].forEach(([page,code,label])=>{
+   [["chat","01 / COMMS","통신실 열기"],["archive","02 / ARCHIVE","기밀 기록관"],["attendance","03 / ACTIVITY","출석 및 순위"],["desk","04 / WORKSPACE","내 작업실"]].forEach(([page,code,label])=>{
     const b=document.createElement("button"),s=document.createElement("small"),t=document.createElement("b");b.type="button";s.textContent=code;t.textContent=label;b.append(s,t);b.addEventListener("click",()=>nav.querySelector('[data-go="'+page+'"]')?.click());tools.append(b);
    });hero.after(tools);
   }
