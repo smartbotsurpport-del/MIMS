@@ -17,6 +17,7 @@ async function ensureProfile(nickname){if(!await get(P(uid())))await setDoc(P(ui
 async function read(table,filters,options={}){
  const eq=k=>filters.find(f=>f[0]===k&&f[1]==='eq')?.[2];
  const p=await own(), admin=isAdmin(p);
+ if(table==='applications'){if(!admin)throw Error('관리자 전용');return all(C('applications'),orderBy('created_at','desc'),limit(100));}
  if(table==='profiles'){if(eq('id')){const v=await get(P(eq('id')));return v?[convert(v)]:[]}return all(C('profiles'),...(admin?[]:[where('status','==','approved')]));}
  if(table==='settings'){const v=await get(D('settings','main'));return [v||{maintenance:false}]}
  if(table==='channels')return channels.filter(c=>!c.restricted||admin);
@@ -39,6 +40,7 @@ const newCode=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toS
 const log=(b,action,detail)=>b.set(D('audit',nowId()),{actor:uid(),action,detail,created_at:stamp()});
 const M=(id)=>D('channels',currentChannel,'messages',id);
 const handlers={
+ async review_application({id,action}){if(!isAdmin(await own()))throw Error('관리자 전용');if(!['pending','accepted','rejected','delete'].includes(action))throw Error('잘못된 상태');const ref=D('applications',id);if(action==='delete')await deleteDoc(ref);else await updateDoc(ref,{status:action,reviewed_at:stamp(),reviewed_by:uid()});},
  async save_leader({generation,name,note}){const p=await own();if(p?.role!=='root'||p?.status!=='approved')throw Error('ROOT 전용 기능');if(![1,2,3,4].includes(generation)||typeof name!=='string'||!name.trim()||name.trim().length>80||typeof note!=='string'||note.length>200)throw Error('기록을 확인하세요');await setDoc(D(generation===2?'classified':'leaders',generation),{generation,name:name.trim(),note:note.trim()},{merge:true});},
  async save_command({successor,chief}){const p=await own();if(p?.role!=='root'||p?.status!=='approved')throw Error('ROOT 전용 기능');if(typeof successor!=='string'||!successor.trim()||successor.trim().length>80||typeof chief!=='string'||!chief.trim()||chief.trim().length>80)throw Error('이름을 확인하세요');await setDoc(D('leaders',4),{generation:4,successor_name:successor.trim(),chief_name:chief.trim()},{merge:true});},
  async redeem({code}){const k=await digest(code);await runTransaction(db,async t=>{const i=await t.get(D('invites',k));if(!i.exists()||i.data().remaining<=0||i.data().expires_at.toMillis()<=Date.now())throw Error('유효하지 않은 초대 코드');t.update(i.ref,{remaining:i.data().remaining-1,last_used_by:uid()});t.update(P(uid()),{status:'approved',invite_id:k})})},
