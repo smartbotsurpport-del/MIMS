@@ -1,4 +1,4 @@
-<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#0d0e0f"><title>MIMS 6.1 / MEDIA CORE</title><link rel="stylesheet" href="styles.css?v=6"><script src="config.js"></script><script defer src="app.js?v=13"></script><style>
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#0d0e0f"><title>MIMS 6.2 / COMMUNICATIONS CORE</title><link rel="stylesheet" href="styles.css?v=6"><script src="config.js"></script><script defer src="app.js?v=14"></script><style>
 .public-return{color:var(--accent);font-size:13px;text-decoration:none}.application-card{overflow-wrap:anywhere}.application-card dt{font-size:11px;color:var(--muted);margin-top:10px}.application-card dd{margin:3px 0 8px;white-space:pre-wrap}.application-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.application-tools input,.application-tools select{width:auto;max-width:100%}
 
 
@@ -160,7 +160,7 @@ nav button[data-go="applications"]{margin-top:12px}
 
 .nav-group{font:9px/1.5 ui-monospace,monospace;letter-spacing:1.1px;color:var(--muted);padding:12px 9px 4px;border-top:1px solid var(--line);margin-top:3px}.nav-group:first-child{border-top:0;padding-top:0}.v6-bottom-nav button[aria-current="page"]{color:var(--accent);background:var(--panel2)}
 
-/* V6.1 / MEDIA TRANSMISSION */
+/* V6.2 / MEDIA TRANSMISSION */
 .media-note{display:block;font-size:10px;margin-top:6px;color:var(--muted)}
 #chatImagePreview,.archive-preview{display:flex;gap:12px;align-items:center;padding:10px;margin:8px 0;border:1px solid var(--line);border-left:3px solid var(--accent);background:var(--panel);animation:media-appear .24s ease-out}
 #chatImagePreview img,.archive-preview img{max-width:90px;max-height:76px;object-fit:contain;border:1px solid var(--line)}
@@ -186,7 +186,103 @@ nav button[data-go="applications"]{margin-top:12px}
 @media(max-width:680px){#chatAttach{padding:8px;font-size:11px}.chat-filters{gap:3px}.chat-filters input{max-width:100px!important}.chat-filters button{padding:6px}.chat-media-thumb{max-width:100%!important;max-height:220px}.composer form{gap:5px}#chatImagePreview img{max-width:64px;max-height:56px}}
 @media(prefers-reduced-motion:reduce){.media-loaded img,#chatImagePreview,.archive-preview,.media-view img{animation:none!important}}
 
-</style></head><body><div id="noise"></div><div id="toast" role="status" aria-live="polite"></div><div id="modal" hidden></div><div id="auth" class="gate"><section class="gate-art"><div class="orbit o1"></div><div class="orbit o2"></div><div class="orbit o3"></div><div class="giant">∞</div><div class="gate-copy"><div class="eyebrow">MIMS / RESTRICTED NETWORK / 006</div><h1>상상에는<br>한계가 없다<span>.</span></h1><p>INFINITY DIRECTORATE<br>무한상상실 중앙정보관리본부</p></div><div class="foot-code">RESTRICTED ACCESS <span>●</span> V6.1</div></section><section class="gate-login"><div class="brand"><span class="mark">∞</span><b>MIMS<span> / 06</span></b></div><div id="gate-content"><div class="eyebrow">CONNECTING / FIREBASE</div><h2>내부 시스템 연결 중…</h2><p>인증 상태를 확인하고 있습니다.</p></div><a href="./" class="public-return">← 공개 홈페이지 돌아가기</a><small>RESTRICTED ARCHIVE · AUTHENTICATED ACCESS ONLY</small></section></div><div id="shell" hidden><aside id="sidebar"><div class="brand"><span class="mark">∞</span><div><b>MIMS<span> / 06</span></b><small>INFINITY DIRECTORATE</small></div></div><div class="side-title">WORKSPACE</div><nav id="nav"></nav><div class="side-bottom"><div id="profile"></div><button id="logout" class="quiet">↪ 로그아웃</button></div></aside><div class="workspace"><header><button id="hamb" class="quiet" aria-label="메뉴">☰</button><div class="crumb">MIMS <span>/</span> <b id="crumb">관제실</b></div><div class="header-right"><button id="palette" class="quiet">⌕ <span>검색</span> <kbd>Ctrl K</kbd></button><span id="netlocal" title="브라우저 네트워크 연결 상태"></span><button id="focusmode" class="quiet" aria-label="집중 모드" aria-pressed="false" title="집중 모드">▣</button><div id="connection" class="signal">● 연결 확인</div><button id="theme" class="quiet" aria-label="테마">◐</button><button id="motion" class="quiet" aria-label="애니메이션 감소">≈</button></div></header><main id="main"></main><footer><span>INFINITY DIRECTORATE / MIMS OS 6.1 / INTERNAL USE</span><span id="clock"></span></footer><div class="v6-bottom-nav" aria-label="빠른 메뉴"><button data-mobile-page="home"><span>◈</span>홈</button><button data-mobile-page="desk"><span>▰</span>내 작업실</button><button data-mobile-page="chat"><span>✳</span>채팅</button><button data-mobile-page="inbox"><span>◉</span>알림</button></div></div></div><script>
+
+/* V6.2 — communications engine. A bounded scroll pane, anchored at the bottom. */
+main[data-page="chat"]{height:calc(100dvh - 64px);min-height:0;display:flex;flex-direction:column;margin:0 auto;overflow:hidden;padding:16px 24px}
+main[data-page="chat"] .pagehead{flex:none;margin:0 0 10px;padding-bottom:9px;align-items:center}
+main[data-page="chat"] .pagehead h1{font-size:clamp(24px,3vw,34px)}
+main[data-page="chat"] .pagehead p{font-size:11px;margin-top:4px}
+main[data-page="chat"]>.ux-tools{flex:none;margin-bottom:9px}
+.workspace:has(main[data-page="chat"]) footer{display:none}
+.chat-v62{flex:1;min-height:0;height:auto;grid-template-columns:184px minmax(0,1fr);grid-template-rows:minmax(0,1fr);overflow:hidden;border-color:var(--line);animation:chat-entry .45s cubic-bezier(.2,.8,.2,1)}
+.chat-v62 .channels{min-height:0;overflow:auto;padding:13px 10px;background:var(--panel)}
+.channel-label{font:9px ui-monospace,monospace;letter-spacing:1.5px;color:var(--muted);margin:5px 8px 13px}
+.chat-v62 .channels button{position:relative;overflow:hidden;transition:background .18s,transform .18s,border-color .18s}
+.chat-v62 .channels button.active:after{content:"";position:absolute;right:9px;top:50%;width:5px;height:5px;border-radius:100%;background:var(--accent);box-shadow:0 0 11px var(--accent);transform:translateY(-50%)}
+.chat-v62 .channels button:hover{transform:translateX(2px)}
+.chat-v62 .chatbody{display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-height:0;min-width:0;overflow:hidden}
+.chat-v62 .chathead{padding:12px 16px;min-height:56px;gap:8px;flex-wrap:wrap;background:var(--panel2)}
+.chat-title{display:flex;flex-direction:column;gap:3px;min-width:0}
+#chatLive{font:10px ui-monospace,monospace;color:var(--muted)}#chatLive[data-state="ok"]{color:var(--accent)}#chatLive[data-state="error"]{color:var(--danger,#ff8787)}
+.chat-v62 .chat-filters{flex-wrap:nowrap;max-width:100%;min-width:0}.chat-v62 .chat-filters input{max-width:160px;width:clamp(90px,15vw,160px);min-width:0}.chat-v62 .chat-filters button{flex:none}
+.chat-feed{min-height:0;min-width:0;position:relative;overflow:hidden;background:var(--bg)}
+.chat-v62 .messages{height:100%;min-height:0;min-width:0;display:flex;flex-direction:column;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;overflow-anchor:none;padding:13px 16px 18px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.chat-v62 .messages:before{content:"";flex:1 0 0px}
+.chat-v62 .messages>*{flex:0 0 auto;min-width:0}
+.chat-v62 .message{border:0;background:transparent;padding:8px 0;gap:9px;align-items:flex-start;max-width:100%}
+.chat-v62 .message .avatar{flex:0 0 32px;width:32px;height:32px;border-radius:6px}
+.chat-v62 .chat-content{flex:0 1 84%;max-width:84%;min-width:0;display:flex;flex-direction:column;align-items:flex-start}
+.chat-v62 .own-message{flex-direction:row-reverse}
+.chat-v62 .own-message .chat-content{align-items:flex-end}
+.chat-meta{gap:7px;flex-wrap:wrap;margin:1px 0 4px}
+.chat-meta b{font-size:12px}.chat-meta small{font-size:10px;color:var(--muted)}
+.chat-bubble{max-width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:4px 12px 12px 12px;background:var(--panel2);box-shadow:0 3px 12px #0000000c;overflow-wrap:anywhere;min-width:0}
+.own-message .chat-bubble{background:color-mix(in srgb,var(--accent) 13%,var(--panel));border-color:color-mix(in srgb,var(--accent) 32%,var(--line));border-radius:12px 4px 12px 12px}
+.chat-bubble p{margin:0;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+.chat-v62 .chat-actions{gap:3px;margin:5px 0 0;opacity:.65;transition:opacity .2s}
+.chat-v62 .message:hover .chat-actions,.chat-v62 .message:focus-within .chat-actions{opacity:1}
+.chat-v62 .chat-actions button{font-size:10px;border-radius:12px;padding:3px 7px;background:transparent}
+.chat-actions button[aria-pressed="true"]{color:var(--accent);border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--panel))}
+.chat-quote{display:block;max-width:100%;padding:6px 8px;border:0;border-left:2px solid var(--accent);border-radius:2px;font-size:11px;text-align:left;margin-bottom:7px;overflow-wrap:anywhere}
+.chat-v62 .chat-date{padding:12px 0 8px}
+.chat-v62 .media-load,.chat-v62 .media-loaded{margin:3px 0 0}
+.chat-jump{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);z-index:2;border:1px solid var(--accent);background:var(--panel2);color:var(--accent);border-radius:30px;box-shadow:0 6px 22px #0007;padding:9px 15px;font-size:12px;font-weight:800;white-space:nowrap;animation:jump-entry .28s cubic-bezier(.2,.8,.2,1)}
+.chat-jump:hover{transform:translateX(-50%) translateY(-2px)}
+.chat-more{align-self:center;border:1px dashed var(--line);border-radius:20px;padding:7px 16px;margin:0 0 7px;font-size:11px;background:var(--panel)}
+.chat-empty,.chat-no-results{text-align:center;color:var(--muted);padding:25px 10px;font-size:13px}
+.chat-loading{display:flex;justify-content:center;align-items:center;gap:6px;min-height:100px}
+.chat-loading span{width:7px;height:7px;border-radius:50%;background:var(--accent);animation:comm-dot 1.1s ease-in-out infinite}
+.chat-loading span:nth-child(2){animation-delay:.12s}.chat-loading span:nth-child(3){animation-delay:.24s}.chat-loading small{margin-left:6px;color:var(--muted)}
+.chat-v62 .composer{padding:9px 12px;background:var(--panel);min-width:0;box-shadow:0 -5px 18px #00000014;position:relative}
+.chat-v62 .composer form{align-items:flex-end;gap:6px;min-width:0;position:relative}
+.chat-v62 .composer textarea{flex:1;min-width:0;width:100%;min-height:36px;max-height:120px;resize:none;overflow-y:auto;line-height:1.45;padding:8px 10px}
+.chat-v62 .composer button{flex:none}.chat-v62 .chat-send{min-width:67px}
+.chat-v62 .composer form.sending .chat-send{animation:send-glow .9s ease-in-out infinite alternate}
+.chat-v62 .media-note{margin-top:4px}
+.chat-v62 #replybar:not(:empty){border-left:2px solid var(--accent);padding:5px 8px;margin-bottom:6px;background:var(--panel2);animation:chat-entry .18s ease-out}
+.emoji-tray{display:flex;flex-wrap:wrap;gap:4px;margin-top:7px;padding:7px;background:var(--panel2);border:1px solid var(--line);animation:chat-entry .2s ease-out}
+.emoji-tray button{font-size:18px;padding:3px 8px;border:0;background:transparent}
+.chat-new-message{animation:message-launch .38s cubic-bezier(.18,.75,.25,1.2) both}
+.own-message.chat-new-message{animation-name:message-launch-own}
+.chat-highlight .chat-bubble{animation:reply-highlight 1.5s ease-out}
+@keyframes message-launch{from{opacity:0;transform:translate(-12px,9px) scale(.97)}to{opacity:1;transform:none}}
+@keyframes message-launch-own{from{opacity:0;transform:translate(12px,9px) scale(.97)}to{opacity:1;transform:none}}
+@keyframes chat-entry{from{opacity:.25;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes jump-entry{from{opacity:0;transform:translate(-50%,12px) scale(.95)}to{opacity:1;transform:translate(-50%,0) scale(1)}}
+@keyframes comm-dot{0%,70%,100%{transform:translateY(0);opacity:.45}35%{transform:translateY(-5px);opacity:1}}
+@keyframes send-glow{from{opacity:.6}to{opacity:1;box-shadow:0 0 14px color-mix(in srgb,var(--accent) 40%,transparent)}}
+@keyframes reply-highlight{0%,25%{box-shadow:0 0 0 2px var(--accent)}100%{box-shadow:none}}
+/* Portal-wide motion upgrades, with existing reduced motion support. */
+.pagehead,.command-brief,.quickops{animation:chat-entry .38s ease-out both}
+.quickops button,.card,nav button{transition:transform .2s ease,border-color .2s ease,background .2s ease,box-shadow .2s ease}
+.quickops button:hover{box-shadow:0 5px 20px #0003;transform:translateY(-2px)}
+.dialog{animation:dialog-in .25s cubic-bezier(.2,.8,.2,1)}
+@keyframes dialog-in{from{opacity:0;transform:translateY(12px) scale(.97)}to{opacity:1;transform:none}}
+@media(max-width:680px){
+ main[data-page="chat"]{height:calc(100dvh - 57px - 64px);padding:6px 6px 4px}
+ main[data-page="chat"] .pagehead{display:none}
+ main[data-page="chat"]>.ux-tools{margin-bottom:5px;max-height:40px;overflow-x:auto;flex-wrap:nowrap}
+ main[data-page="chat"]>.ux-tools>*{white-space:nowrap;flex-shrink:0}
+ .chat-v62{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);height:auto}
+ .chat-v62 .channels{display:flex;overflow-x:auto;overflow-y:hidden;padding:4px;gap:4px;border-right:0;border-bottom:1px solid var(--line)}
+ .chat-v62 .channel-label{display:none}.chat-v62 .channels button{width:auto;flex:none;margin:0;font-size:11px;padding:7px 13px 7px 8px}
+ .chat-v62 .channels button.active:after{right:3px;width:4px;height:4px}
+ .chat-v62 .chathead{padding:7px;min-height:46px}
+ .chat-v62 .chat-filters input{width:90px!important;max-width:90px!important}
+ .chat-v62 .chat-filters button{padding:5px 7px}
+ .chat-v62 .messages{padding:7px 8px 12px}
+ .chat-v62 .chat-content{max-width:86%;flex-basis:86%}
+ .chat-v62 .chat-actions{opacity:1}
+ .chat-v62 .composer{padding:6px}
+ .chat-v62 .composer textarea{min-height:35px;padding:7px}
+ .chat-v62 .composer form{gap:4px}
+ .chat-v62 #chatAttach,.chat-v62 #chatEmoji,.chat-v62 .chat-send{padding:7px;font-size:11px;min-width:0}
+ .chat-v62 .media-note{font-size:9px}
+}
+@media(prefers-reduced-motion:reduce){.chat-v62 *,.pagehead,.command-brief,.quickops,.dialog{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+.low-motion .chat-v62 *,.low-motion .pagehead,.low-motion .command-brief,.low-motion .quickops,.low-motion .dialog{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+
+</style></head><body><div id="noise"></div><div id="toast" role="status" aria-live="polite"></div><div id="modal" hidden></div><div id="auth" class="gate"><section class="gate-art"><div class="orbit o1"></div><div class="orbit o2"></div><div class="orbit o3"></div><div class="giant">∞</div><div class="gate-copy"><div class="eyebrow">MIMS / RESTRICTED NETWORK / 006</div><h1>상상에는<br>한계가 없다<span>.</span></h1><p>INFINITY DIRECTORATE<br>무한상상실 중앙정보관리본부</p></div><div class="foot-code">RESTRICTED ACCESS <span>●</span> V6.2</div></section><section class="gate-login"><div class="brand"><span class="mark">∞</span><b>MIMS<span> / 06</span></b></div><div id="gate-content"><div class="eyebrow">CONNECTING / FIREBASE</div><h2>내부 시스템 연결 중…</h2><p>인증 상태를 확인하고 있습니다.</p></div><a href="./" class="public-return">← 공개 홈페이지 돌아가기</a><small>RESTRICTED ARCHIVE · AUTHENTICATED ACCESS ONLY</small></section></div><div id="shell" hidden><aside id="sidebar"><div class="brand"><span class="mark">∞</span><div><b>MIMS<span> / 06</span></b><small>INFINITY DIRECTORATE</small></div></div><div class="side-title">WORKSPACE</div><nav id="nav"></nav><div class="side-bottom"><div id="profile"></div><button id="logout" class="quiet">↪ 로그아웃</button></div></aside><div class="workspace"><header><button id="hamb" class="quiet" aria-label="메뉴">☰</button><div class="crumb">MIMS <span>/</span> <b id="crumb">관제실</b></div><div class="header-right"><button id="palette" class="quiet">⌕ <span>검색</span> <kbd>Ctrl K</kbd></button><span id="netlocal" title="브라우저 네트워크 연결 상태"></span><button id="focusmode" class="quiet" aria-label="집중 모드" aria-pressed="false" title="집중 모드">▣</button><div id="connection" class="signal">● 연결 확인</div><button id="theme" class="quiet" aria-label="테마">◐</button><button id="motion" class="quiet" aria-label="애니메이션 감소">≈</button></div></header><main id="main"></main><footer><span>INFINITY DIRECTORATE / MIMS OS 6.2 / INTERNAL USE</span><span id="clock"></span></footer><div class="v6-bottom-nav" aria-label="빠른 메뉴"><button data-mobile-page="home"><span>◈</span>홈</button><button data-mobile-page="desk"><span>▰</span>내 작업실</button><button data-mobile-page="chat"><span>✳</span>채팅</button><button data-mobile-page="inbox"><span>◉</span>알림</button></div></div></div><script>
 
 (function(){
 "use strict";
