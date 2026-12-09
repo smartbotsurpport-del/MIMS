@@ -40,8 +40,8 @@ function chatBotParse(body){
  return {cmd:m[1],question};
 }
 function chatBotSelection(){const model=aiChoice,tier=AI_MODELS.find(x=>x[0]===model)?.[2],effort=aiEffort;if(!tier||!Object.hasOwn(AI_PRICES[tier],effort))throw Error('MIMS AI에서 모델과 노력을 선택하세요.');return Object.freeze({model,tier,effort,fallback:false,compat:aiCompat,style:aiStyle,role:aiRole,...aiTiming(aiTotalSec,aiIdleSec),owner:S.user.id,epoch:S.epoch})}
-function chatBotHelp(){return '/봇질문 "질문" — AI에게 질문\n/봇코딩 "코드 요청" — 코딩\n/봇번역 "번역할 공개 문장" — 번역\n/봇요약 "공개 자료" — 요약\n/봇퀴즈 "주제" — 퀴즈\n/봇아이디어 "주제" — 아이디어\n/봇잔액 — 내 AI 토큰\n/봇모델 — 모델·노력 설정\n/봇중단 — 내 봇 요청 중단\n/봇도움 — 명령어 보기'}
-function chatBotNotice(c,message){if(c!==chatState||c.closed)return;const panel=$('#chatBotPanel');if(!panel)return;panel.hidden=false;panel.replaceChildren(aiEl('b','','MIMS BOT'),aiEl('pre','chat-bot-text',message),aiAction('닫기',()=>{panel.hidden=true}))}
+function chatBotHelp(){return '/봇질문 "질문" — AI에게 질문\n/봇코딩 "코드 요청" — 코딩\n/봇번역 "번역할 공개 문장" — 번역\n/봇요약 "공개 자료" — 요약\n/봇퀴즈 "주제" — 퀴즈\n/봇아이디어 "주제" — 아이디어\n/봇잔액 — 내 AI 토큰\n/봇모델 — 모델·노력 설정\n/봇중단 — 내 봇 요청 중단\n/봇도움 — 명령어 보기\n/봇결과 — 마지막 답변 열기'}
+function chatBotNotice(c,message){if(c!==chatState||c.closed)return;const panel=$('#chatBotPanel');if(!panel)return;const record=aiBotRecords.find(x=>x.cid===c.cid&&x.owner===S.user?.id);if(record)record.dismissed=true;panel.dataset.record='';panel.hidden=false;panel.replaceChildren(aiEl('b','','MIMS BOT'),aiEl('pre','chat-bot-text',message),aiAction('닫기',()=>{panel.hidden=true}))}
 async function chatBotPublish(record){
  if(record.publishing||record.published||!record.answer||!chatBotAllowed(record.cid)||record.owner!==S.user?.id||!approved()||!aiBotRecords.includes(record))return;
  if(!confirm('AI 답변을 현재 요청의 원래 채널에 회원 공유 메시지로 게시할까요? 다른 구성원이 볼 수 있습니다.'))return;
@@ -53,7 +53,7 @@ function chatBotPaint(){
  const c=chatState,panel=$('#chatBotPanel');if(!c||!panel||!chatBotAllowed(c.cid))return;
  const record=aiBotRecords.find(x=>x.cid===c.cid&&x.owner===S.user?.id);if(!record||record.dismissed)return;
  const active=aiJob?.record===record;
- if(panel.dataset.record!==record.id){panel.dataset.record=record.id;panel.replaceChildren();const row=aiEl('div','row spread wrap');row.append(aiEl('b','','✦ MIMS BOT · 내 작업'),aiAction('접기',()=>{record.dismissed=true;panel.hidden=true}));const status=aiEl('small','chat-bot-status'),body=aiEl('pre','chat-bot-text'),actions=aiEl('div','row wrap chat-bot-actions');panel.append(row,status,body,actions)}
+ if(panel.dataset.record!==record.id||!panel.querySelector('.chat-bot-status')){panel.dataset.record=record.id;panel.replaceChildren();const row=aiEl('div','row spread wrap');row.append(aiEl('b','','✦ MIMS BOT · 내 작업'),aiAction('접기',()=>{record.dismissed=true;panel.hidden=true}));const status=aiEl('small','chat-bot-status'),body=aiEl('pre','chat-bot-text'),actions=aiEl('div','row wrap chat-bot-actions');panel.append(row,status,body,actions)}
  panel.hidden=false;const status=panel.querySelector('.chat-bot-status'),body=panel.querySelector('.chat-bot-text'),actions=panel.querySelector('.chat-bot-actions');
  status.textContent=active?aiJob.stage+' · '+aiJobMetrics(aiJob):record.error?'실패 · '+record.error:record.published?'공유 완료 · '+record.cost+'T':record.answer?'답변 완료 · '+record.cost+'T · 아직 공유하지 않음':'준비 중';
  const value=record.answer||record.partial||'AI 답변 대기 중…';if(body.textContent!==value){const near=body.scrollHeight-body.scrollTop-body.clientHeight<60;body.textContent=value;if(near)body.scrollTop=body.scrollHeight}
@@ -78,7 +78,7 @@ async function chatBotCommand(c,parsed){
  aiBotRecords.unshift(record);aiBotRecords=aiBotRecords.slice(0,12);
  const panel=$('#chatBotPanel');if(panel)panel.dataset.record='';
  // Only this explicit question is sent; never import channel history or reply contents.
- await aiRunJob('bot',task,record,{...selection,style:task==='conversation'?'short':selection.style},[]);
+ aiRunJob('bot',task,record,{...selection,style:task==='conversation'?'short':selection.style},[]).catch(e=>{record.error=String(e.message||e);chatBotSchedule()});
  return true
 }
 
@@ -96,13 +96,13 @@ async function chat(){
  disposeChat();const box=$('#messages'),c={box,cid:S.channel,epoch:S.epoch,limit:100,unread:0,ready:false,loading:false,pending:false,pendingBottom:false,closed:false,timer:null,unwatch:null,records:new Map(),dates:new Map(),seen:new Set()};chatState=c;
  document.querySelectorAll('[data-channel]').forEach(b=>b.onclick=safe(async()=>{const next=Number(b.dataset.channel);if(next!==S.channel){S.channel=next;await go('chat')}}));
  uxBindComposer();const attach=bindChatMedia(),form=$('#send'),input=form.elements.message,send=form.querySelector('[type=submit]');
- if($('#chatBot'))$('#chatBot').onclick=()=>{chatBotNotice(c,chatBotHelp()+'\n/봇결과 — 마지막 답변 열기');if(!input.value){input.value='/봇질문 ""';input.focus();input.setSelectionRange(6,6);input.dispatchEvent(new Event('input',{bubbles:true}))}};chatBotPaint();
+ if($('#chatBot'))$('#chatBot').onclick=()=>{chatBotNotice(c,chatBotHelp());if(!input.value){input.value='/봇질문 ""';input.focus();input.setSelectionRange(6,6);input.dispatchEvent(new Event('input',{bubbles:true}))}};chatBotPaint();
  const resize=()=>{input.style.height='auto';input.style.height=Math.min(120,input.scrollHeight)+'px'};input.addEventListener('input',resize);resize();
  input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();if(!send.disabled)form.requestSubmit()}});
  $('#chatEmoji').onclick=()=>{const tray=$('#chatEmojiTray');tray.hidden=!tray.hidden;$('#chatEmoji').setAttribute('aria-expanded',String(!tray.hidden))};
  document.querySelectorAll('[data-insert-emoji]').forEach(b=>b.onclick=()=>{if(input.readOnly)return;const a=input.selectionStart,z=input.selectionEnd,v=b.dataset.insertEmoji;if(input.value.length-(z-a)+v.length>2000)return;input.setRangeText(v,a,z,'end');input.dispatchEvent(new Event('input',{bubbles:true}));input.focus()});
  form.onsubmit=safe(async e=>{e.preventDefault();if(c!==chatState||attach.busy()||form.dataset.sending==='yes')return;const body=input.value.trim(),image=attach.image();if(!body&&!image){toast('메시지 또는 이미지를 입력하세요.',true);return}
- const command=chatBotParse(body);if(command){if(image||S.reply)throw Error('봇 질문은 이미지나 다른 메시지에 대한 답장 없이 직접 입력하세요.');send.disabled=true;form.dataset.sending='yes';try{const pending=chatBotCommand(c,command);if(Object.hasOwn(CHAT_BOT_TASKS,command.cmd)&&aiBotRecords[0]?.question===command.question&&aiJob?.record===aiBotRecords[0]){input.value='';uxDrafts.delete(c.cid);input.dispatchEvent(new Event('input',{bubbles:true}));send.disabled=false;delete form.dataset.sending;await pending}else if(await pending&&c===chatState){input.value='';uxDrafts.delete(c.cid);input.dispatchEvent(new Event('input',{bubbles:true}))}}finally{delete form.dataset.sending;send.disabled=attach.busy()}return}
+ const command=chatBotParse(body);if(command){if(image||S.reply)throw Error('봇 질문은 이미지나 다른 메시지에 대한 답장 없이 직접 입력하세요.');send.disabled=true;form.dataset.sending='yes';input.readOnly=true;try{if(await chatBotCommand(c,command)&&c===chatState){input.value='';uxDrafts.delete(c.cid);input.dispatchEvent(new Event('input',{bubbles:true}))}}finally{delete form.dataset.sending;input.readOnly=false;send.disabled=attach.busy()}return}
  send.disabled=true;form.dataset.sending='yes';input.readOnly=true;send.textContent='전송 중…';form.classList.add('sending');
  try{await rpc('send_message',{cid:c.cid,content:body,reply:S.reply,image});uxDrafts.delete(c.cid);if(c!==chatState||c.closed)return;input.value='';attach.clear();S.reply=null;$('#replybar').replaceChildren();input.dispatchEvent(new Event('input',{bubbles:true}));await refreshChat(true);if(c===chatState)chatJump(c,false)}
  catch(e){if(c===chatState)chatStatus(c,'● 전송 실패 · 다시 시도','error');throw e}
