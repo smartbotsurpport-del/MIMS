@@ -224,15 +224,65 @@ service cloud.firestore {
    allow read: if active() && admin();
    allow create: if active() && admin() && request.resource.data.actor==uid() && request.resource.data.created_at==request.time && str(request.resource.data.action,80) && str(request.resource.data.detail,1000);
   }
-  function postValid(d){return d.keys().hasOnly(['id','kind','title','body','author','status','private','answer','event_at','created_at']) && d.kind in ['notice','suggestion','event','project','idea'] && str(d.title,120) && d.title.size()>0 && str(d.body,4000) && str(d.answer,4000) && d.status in ['open','doing','done'] && d.private is bool;}
-  function postCreate(k){return active() && postValid(request.resource.data) && string(request.resource.data.id)==k && request.resource.data.author==uid() && request.resource.data.created_at==request.time && request.resource.data.status=='open' && request.resource.data.answer=='' && (!(request.resource.data.kind in ['notice','event']) || admin());}
+  // V7.6 Community: legacy posts preserved, attachments are separate bounded documents.
+  function communityKind(d){return d.kind in ['board','notice'];}
+  function communityPath(k){return /databases/$(database)/documents/posts/$(k);}
+  function communityMedia(k){return /databases/$(database)/documents/post_media/$(k);}
+  function communityExists(k){return exists(communityPath(k)) && communityKind(get(communityPath(k)).data);}
+  function communityManage(d){return admin() || (d.kind=='board' && d.author==uid());}
+  function communityExtras(d){
+   return d.get('image_count',0) is int && d.get('image_count',0)>=0 && d.get('image_count',0)<=3
+    && d.get('pinned',false) is bool
+    && d.get('category','general') in ['general','question','share','showcase','important','event','update']
+    && (communityKind(d) || !d.keys().hasAny(['image_count','pinned','category','edited_at']));
+  }
+  function postValid(d){return d.keys().hasOnly(['id','kind','title','body','author','status','private','answer','event_at','created_at','image_count','pinned','category','edited_at']) && d.kind in ['notice','suggestion','event','project','idea','board'] && str(d.title,120) && d.title.size()>0 && str(d.body,4000) && str(d.answer,4000) && d.status in ['open','doing','done'] && d.private is bool && communityExtras(d);}
+  function communityAttachment(k,d){
+   return d.get('image_count',0)==0 ? !existsAfter(communityMedia(k)) : getAfter(communityMedia(k)).data.images.size()==d.image_count;
+  }
+  function postCreate(k){return active() && postValid(request.resource.data) && string(request.resource.data.id)==k && request.resource.data.author==uid() && request.resource.data.created_at==request.time && request.resource.data.status=='open' && request.resource.data.answer=='' && (!(request.resource.data.kind in ['notice','event']) || admin()) && (!request.resource.data.get('pinned',false)||admin()) && request.resource.data.get('edited_at',null)==null;}
   function postEdit(){return active() && postValid(request.resource.data) && ((admin() && changed(['status','answer'])) || (resource.data.author==uid() && resource.data.kind in ['project','idea'] && changed(['status'])));}
-  function postDelete(){return active() && (admin() || (resource.data.author==uid() && resource.data.kind in ['project','idea']));}
+  function communityEdit(k){return active() && communityKind(resource.data) && communityManage(resource.data)
+    && postValid(request.resource.data) && changed(['title','body','category','pinned','image_count','edited_at'])
+    && (admin() || request.resource.data.get('pinned',false)==resource.data.get('pinned',false))
+    && request.resource.data.edited_at==request.time && communityAttachment(k,request.resource.data);}
+  function postDelete(){return active() && (admin() || (resource.data.author==uid() && resource.data.kind in ['project','idea','board']));}
   match /posts/{k} {
    allow read: if active();
-   allow create: if postCreate(k) && request.resource.data.private==false;
-   allow update: if postEdit();
-   allow delete: if postDelete();
+   allow create: if postCreate(k) && request.resource.data.private==false && communityAttachment(k,request.resource.data);
+   allow update: if postEdit() || communityEdit(k);
+   allow delete: if postDelete() && !existsAfter(communityMedia(k));
+   match /comments/{c} {
+    allow get,list: if active() && communityExists(k);
+    allow create: if active() && communityExists(k) && c.matches('[a-f0-9-]{36}')
+     && request.resource.data.keys().hasOnly(['author','body','created_at','edited_at'])
+     && request.resource.data.author==uid() && str(request.resource.data.body,1000) && request.resource.data.body.size()>0
+     && request.resource.data.created_at==request.time && request.resource.data.edited_at==null;
+    allow update: if active() && communityExists(k) && resource.data.author==uid() && changed(['body','edited_at'])
+     && str(request.resource.data.body,1000) && request.resource.data.body.size()>0 && request.resource.data.edited_at==request.time;
+    allow delete: if active() && communityExists(k) && (resource.data.author==uid() || admin());
+   }
+   match /likes/{u} {
+    allow get,list: if active() && communityExists(k);
+    allow create: if active() && communityExists(k) && u==uid() && request.resource.data.keys().hasOnly(['created_at']) && request.resource.data.created_at==request.time;
+    allow delete: if active() && communityExists(k) && u==uid();
+   }
+  }
+  function communityImages(d){
+   let a=d.images;
+   return d.keys().hasOnly(['images','updated_at','updated_by']) && a is list && a.size()>=1 && a.size()<=3
+    && imageData(a[0]) && (a.size()<2||imageData(a[1])) && (a.size()<3||imageData(a[2]))
+    && d.updated_at==request.time && d.updated_by==uid();
+  }
+  match /post_media/{k} {
+   allow get: if active() && communityExists(k) && get(communityPath(k)).data.get('image_count',0)>0;
+   allow create,update: if active() && communityImages(request.resource.data)
+    && communityKind(getAfter(communityPath(k)).data)
+    && communityManage(getAfter(communityPath(k)).data)
+    && getAfter(communityPath(k)).data.image_count==request.resource.data.images.size()
+    && (getAfter(communityPath(k)).data.created_at==request.time || getAfter(communityPath(k)).data.edited_at==request.time);
+   allow delete: if active() && communityExists(k) && communityManage(get(communityPath(k)).data)
+    && (!existsAfter(communityPath(k)) || (getAfter(communityPath(k)).data.get('image_count',0)==0 && getAfter(communityPath(k)).data.edited_at==request.time));
   }
   match /private_posts/{k} {
    allow read: if active() && (admin() || resource.data.author==uid());
