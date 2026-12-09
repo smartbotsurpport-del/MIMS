@@ -109,7 +109,7 @@ service cloud.firestore {
     && d.last_delta is int && d.last_actor==uid() && d.updated_at==request.time;
   }
   function aiGrantValid(d,u,old){
-   return admin() && get(profile(u)).data.status=='approved' && d.last_kind=='grant' && d.last_id.matches('[a-f0-9-]{36}') && d.get('refund_of','')==''
+   return root() && get(profile(u)).data.status=='approved' && d.last_kind=='grant' && d.last_id.matches('[a-f0-9-]{36}') && d.get('refund_of','')==''
     && d.last_delta!=0 && d.last_delta>=-100000 && d.last_delta<=100000
     && d.last_model=='' && d.last_effort=='' && d.balance==old+d.last_delta;
   }
