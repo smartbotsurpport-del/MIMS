@@ -549,10 +549,37 @@ function aiPreviewKind(lang,code){
  if(l==='css')return 'css';
  return '';
 }
-function aiPreviewDoc(kind,source){
+
+function aiPreviewBridge(token){
+ const t=JSON.stringify(token);
+ return '<script>('+function(token){
+  const allowed=new Set(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','w','a','s','d','W','A','S','D',' ','Shift','Enter','Escape','r','R','p','P']);
+  let game=false,logs=0,windowStart=Date.now();
+  const send=(type,value)=>{if(Date.now()-windowStart>1000){windowStart=Date.now();logs=0}if(++logs>25)return;try{parent.postMessage({mimsPreview:token,type,value:String(value).slice(0,500)},'*')}catch{}};
+  const editable=e=>!!e?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])');
+  window.addEventListener('message',e=>{
+   if(e.source!==parent||e.data?.mimsPreview!==token)return;const m=e.data;
+   if(m.type==='mode'){game=m.value===true;return}
+   if(m.type==='focus'){window.focus();if(!editable(document.activeElement)){const el=document.querySelector('canvas')||document.body;if(el){if(!el.hasAttribute('tabindex'))el.tabIndex=0;el.focus({preventScroll:true})}}return}
+   if(m.type!=='key'||!game||!allowed.has(m.key)||!['keydown','keyup'].includes(m.event))return;
+   const target=editable(document.activeElement)?document.body:(document.activeElement||document.body||document);
+   target.dispatchEvent(new KeyboardEvent(m.event,{key:m.key,code:typeof m.code==='string'?m.code.slice(0,30):'',repeat:!!m.repeat,bubbles:true,cancelable:true,shiftKey:m.key==='Shift'||!!m.shift}));
+  });
+  window.addEventListener('keydown',e=>{if(game&&!editable(e.target)&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown',' '].includes(e.key))e.preventDefault()},true);
+  window.addEventListener('focus',()=>send('focus','키보드 연결됨'));window.addEventListener('blur',()=>send('focus','미리보기 포커스 해제'));
+  window.addEventListener('error',e=>send('error',e.message||'리소스 또는 실행 오류'));window.addEventListener('unhandledrejection',e=>send('error',String(e.reason||'Promise 오류')));
+  for(const k of ['log','info','warn','error']){const old=console[k].bind(console);console[k]=(...args)=>{try{send('log','['+k+'] '+args.map(x=>{try{return typeof x==='string'?x:JSON.stringify(x)??String(x)}catch{return String(x)}}).join(' '))}catch{}old(...args)}}
+  // Sandboxed frames cannot open blocking alerts. Show nonblocking text inside the preview.
+  window.alert=message=>{send('log','[alert] '+String(message));const n=document.createElement('div');n.textContent=String(message).slice(0,1000);n.style.cssText='position:fixed;bottom:16px;left:50%;transform:translateX(-50%);max-width:90%;padding:12px 18px;background:#16191f;color:#fff;border:1px solid #888;border-radius:10px;z-index:2147483647;font:14px system-ui;white-space:pre-wrap;pointer-events:none';(document.body||document.documentElement).append(n);setTimeout(()=>n.remove(),3500)};
+  send('ready','미리보기 입력 연결 준비');
+ }.toString()+')('+t+');<\/script>';
+}
+
+function aiPreviewDoc(kind,source,token=''){
  // Set CSP before any generated markup. No remote scripts, frames, fetches, fonts, or forms.
  // Browser sandbox isolates parent storage and top-level navigation; self-navigation is not a network firewall.
- const guard='<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \x27none\x27; script-src \x27unsafe-inline\x27; style-src \x27unsafe-inline\x27; img-src data: blob:; media-src data: blob:; font-src data:; connect-src \x27none\x27; object-src \x27none\x27; frame-src \x27none\x27; worker-src \x27none\x27; base-uri \x27none\x27; form-action \x27none\x27"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1">';
+ const guardBase='<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \x27none\x27; script-src \x27unsafe-inline\x27; style-src \x27unsafe-inline\x27; img-src data: blob:; media-src data: blob:; font-src data:; connect-src \x27none\x27; object-src \x27none\x27; frame-src \x27none\x27; worker-src \x27none\x27; base-uri \x27none\x27; form-action \x27none\x27"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1">';
+ const guard=guardBase+(token?aiPreviewBridge(token):'');
  const safe=JSON.stringify(String(source)).replace(/</g,'\\u003c').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');
  if(kind==='html')return guard+String(source).replace(/^\s*<!doctype[^>]*>/i,'');
  if(kind==='svg')return guard+'<style>html,body{margin:0;min-height:100%;display:grid;place-items:center;background:#fff}svg{max-width:100%;height:auto}</style>'+source;
@@ -567,34 +594,46 @@ function aiOpenPreview(lang,original){
  const status=aiEl('span','ai-preview-status','실행 대기'),counter=aiEl('span','muted'),device=aiEl('select','ai-preview-device');device.setAttribute('aria-label','화면 크기');
  for(const [v,t] of [['100%','데스크톱'],['768px','태블릿'],['390px','모바일']]){const o=aiEl('option','',t);o.value=v;device.append(o)}
  branding.append(aiEl('span','ai-block-label','MIMS / CODE STUDIO'),aiEl('h3','','브라우저 미리보기 · '+ext.toUpperCase()));
- let frame=null,closed=false,expanded=false,editing=false,dirty=false;
+ let frame=null,closed=false,expanded=false,editing=false,dirty=false,gameMode=false,token='',logLines=[],held=new Map(),frameReady=false;
+ const pad=aiEl('div','ai-gamepad'),consoleBox=aiEl('details','ai-preview-console'),consoleText=aiEl('pre'),keyStatus=aiEl('span','ai-preview-key-status','키보드 입력: 대기');consoleBox.append(aiEl('summary','','실행 로그 · 오류 확인'),consoleText);pad.hidden=true;
+ const keys={ArrowLeft:'ArrowLeft',ArrowRight:'ArrowRight',ArrowUp:'ArrowUp',ArrowDown:'ArrowDown',w:'KeyW',a:'KeyA',s:'KeyS',d:'KeyD',W:'KeyW',A:'KeyA',S:'KeyS',D:'KeyD',' ':'Space',Shift:'ShiftLeft',Enter:'Enter',Escape:'Escape',r:'KeyR',R:'KeyR',p:'KeyP',P:'KeyP'};
+ function post(type,extra={}){if(frame?.contentWindow&&token)frame.contentWindow.postMessage({mimsPreview:token,type,...extra},'*')}
+ function focusGame(){if(!frame)return;frame.focus();post('focus');keyStatus.textContent='키보드 입력: 미리보기 선택됨'}
+ function pushLog(t){logLines.push(String(t).slice(0,500));logLines=logLines.slice(-80);consoleText.textContent=logLines.join('\n');consoleText.scrollTop=consoleText.scrollHeight}
+ function keyEvent(key,event,repeat=false){if(!Object.hasOwn(keys,key))return;post('key',{key,code:keys[key],event,repeat,shift:held.has('Shift')});if(event==='keydown')held.set(key,true);else held.delete(key)}
+ function release(){for(const k of [...held.keys()])keyEvent(k,'keyup');held.clear()}
+ function parentKey(e){if(!gameMode||!frameReady||closed||e.ctrlKey||e.metaKey||e.altKey||!Object.hasOwn(keys,e.key)||e.target?.closest?.('textarea,input,select,[contenteditable]')||e.key==='Escape')return;if(e.key===' '&&e.target?.closest?.('button')&&!held.has(' '))return;e.preventDefault();keyEvent(e.key,e.type,e.repeat)}
+ function receive(e){if(!frame||e.source!==frame.contentWindow||e.data?.mimsPreview!==token)return;const m=e.data;if(m.type==='ready'){frameReady=true;post('mode',{value:gameMode});keyStatus.textContent='키보드 입력: 준비됨'}else if(m.type==='focus')keyStatus.textContent=String(m.value).slice(0,80);else if(m.type==='log'||m.type==='error'){pushLog(m.value);if(m.type==='error')consoleBox.open=true}}
+ dialog.addEventListener('keydown',parentKey);dialog.addEventListener('keyup',parentKey);window.addEventListener('message',receive);window.addEventListener('blur',release);
+ for(const [label,key] of [['←','ArrowLeft'],['↑','ArrowUp'],['↓','ArrowDown'],['→','ArrowRight'],['SPACE',' '],['SHIFT','Shift'],['A','a'],['D','d'],['R','r'],['P','p']]){const btn=aiEl('button','ai-game-key',label);btn.type='button';btn.setAttribute('aria-label',label+' 가상 키');let pressed=false;const up=e=>{if(!pressed)return;pressed=false;btn.classList.remove('pressed');keyEvent(key,'keyup')};btn.addEventListener('pointerdown',e=>{e.preventDefault();if(pressed||!frameReady)return;pressed=true;btn.setPointerCapture(e.pointerId);btn.classList.add('pressed');keyEvent(key,'keydown')});for(const name of ['pointerup','pointercancel','lostpointercapture'])btn.addEventListener(name,up);btn.addEventListener('click',e=>{if(e.detail===0&&frameReady){keyEvent(key,'keydown');keyEvent(key,'keyup')}});pad.append(btn)}
+ const gameBtn=aiAction('게임 모드',()=>{gameMode=!gameMode;pad.hidden=!gameMode;gameBtn.textContent=gameMode?'게임 모드 ON':'게임 모드';gameBtn.setAttribute('aria-pressed',String(gameMode));if(!gameMode)release();post('mode',{value:gameMode});if(gameMode)focusGame()});
  function count(){counter.textContent=area.value.length.toLocaleString('ko-KR')+'자 · '+area.value.split('\n').length.toLocaleString('ko-KR')+'줄';if(dirty)status.textContent='수정됨 · 실행 버튼으로 적용'}
- function stop(){if(frame){frame.remove();frame=null}viewport.replaceChildren(aiEl('div','ai-preview-placeholder','실행 중지됨 · 다시 실행할 수 있습니다.'));status.textContent='중지됨'}
+ function stop(){release();frameReady=false;if(frame){frame.remove();frame=null}viewport.replaceChildren(aiEl('div','ai-preview-placeholder','실행 중지됨 · 다시 실행할 수 있습니다.'));status.textContent='중지됨'}
  function run(){
   if(closed)return;if(area.value.length>150000){status.textContent='150,000자 초과 · 실행할 수 없습니다.';return}
-  if(frame)frame.remove();frame=aiEl('iframe','ai-preview-frame');frame.title='격리된 AI 코드 실행 화면';
+  release();frameReady=false;token=crypto.randomUUID();logLines=[];consoleText.textContent='';if(frame)frame.remove();frame=aiEl('iframe','ai-preview-frame');frame.tabIndex=0;frame.title='격리된 AI 코드 실행 화면';
   frame.setAttribute('sandbox','allow-scripts');frame.setAttribute('referrerpolicy','no-referrer');frame.setAttribute('allow',"camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; clipboard-read 'none'; clipboard-write 'none'; usb 'none'; serial 'none'; bluetooth 'none'");
   frame.setAttribute('csp',"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'");
-  const active=frame;active.onload=()=>{if(frame===active&&!closed)status.textContent=dirty?'수정됨 · 실행 버튼으로 적용':'미리보기 로드됨 · 동작은 직접 확인'};
-  status.textContent='격리 화면 로딩 중…';dirty=false;active.srcdoc=aiPreviewDoc(kind,area.value);viewport.replaceChildren(active);count()
+  const active=frame;active.onload=()=>{if(frame===active&&!closed){status.textContent=dirty?'수정됨 · 실행 버튼으로 적용':'미리보기 로드됨 · 화면 클릭 또는 키보드 연결';post('mode',{value:gameMode});if(gameMode)focusGame()}};
+  status.textContent='격리 화면 로딩 중…';dirty=false;active.srcdoc=aiPreviewDoc(kind,area.value,token);viewport.replaceChildren(active);count()
  }
- function close(){if(closed)return;closed=true;if(frame)frame.remove();dialog.remove()}
+ function close(){if(closed)return;release();closed=true;window.removeEventListener('message',receive);window.removeEventListener('blur',release);observer.disconnect();if(frame)frame.remove();dialog.remove()}
  const editBtn=aiAction('코드 편집',()=>{editing=!editing;work.classList.toggle('ai-preview-split',editing);editor.hidden=!editing;editBtn.textContent=editing?'코드 닫기':'코드 편집';if(editing)area.focus()});
  const full=aiAction('확대',()=>{expanded=!expanded;dialog.classList.toggle('ai-preview-expanded',expanded);full.textContent=expanded?'축소':'확대'});
  device.onchange=()=>{viewport.style.width=device.value;viewport.style.maxWidth='100%'};
  area.oninput=()=>{dirty=true;count()};area.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();run()}});
- tools.append(device,editBtn,aiAction('실행 ↻',run),aiAction('중지',stop),full,aiAction('닫기',()=>dialog.close()));
+ tools.append(device,editBtn,aiAction('키보드 연결',focusGame),gameBtn,aiAction('실행 ↻',run),aiAction('중지',stop),full,aiAction('닫기',()=>dialog.close()));
  editor.append(aiEl('div','ai-preview-editor-head','코드 편집 · Ctrl+Enter 실행'),area,aiEl('div','ai-preview-editor-note','편집은 현재 창에서만 유지됩니다.'));
  editor.hidden=true;
  viewport.append(aiEl('div','ai-preview-placeholder','미리보기 준비 중…'));frameWrap.append(viewport);
  work.append(editor,frameWrap);top.append(branding,tools);
  const actions=aiEl('div','row wrap');
  actions.append(aiAction('초기화',()=>{area.value=original;dirty=true;count()}),aiAction('복사',()=>aiCopyText(area.value)),aiAction('파일 저장',()=>aiDownload(area.value,kind==='html'?'index.html':'mims-preview.'+ext)));
- bottom.append(status,counter,actions);
- shell.append(top,aiEl('p','ai-preview-warning','AI 생성 코드 실행: MIMS와 분리된 프레임입니다. 일반 외부 리소스·네트워크 요청은 제한되며, 코드는 직접 검토하세요. 외부 CDN이 필요한 코드는 일부 작동하지 않을 수 있습니다. 개인정보나 API 키를 입력하지 마세요.'),work,bottom);
+ bottom.append(status,keyStatus,counter,actions);
+ shell.append(top,aiEl('p','ai-preview-warning','AI 생성 코드 실행: MIMS와 분리된 프레임입니다. 일반 외부 리소스·네트워크 요청은 제한되며, 코드는 직접 검토하세요. 외부 CDN이 필요한 코드는 일부 작동하지 않을 수 있습니다. 개인정보나 API 키를 입력하지 마세요.'),work,pad,consoleBox,bottom);
  dialog.append(shell);dialog.addEventListener('close',close,{once:true});
  // Keep the dialog under the current page so navigation removes the iframe as well.
- const mount=document.querySelector('#main')||document.body;mount.append(dialog);dialog.showModal();count();run()
+ const mount=document.querySelector('#main')||document.body;mount.append(dialog);const observer=new MutationObserver(()=>{if(!dialog.isConnected)close()});observer.observe(mount,{childList:true});dialog.showModal();count();run();
 }
 
 function aiCode(parent,lang,code){
@@ -649,13 +688,13 @@ function aiRenderMarkdown(parent,text){
   const para=aiEl('p');aiInline(para,line);i++;while(i<lines.length&&!special(i)&&lines[i].trim()!=='$$'){para.append(aiEl('br'));aiInline(para,lines[i++])}parent.append(para)
  }
 }
-const aiFormatPrompt=' 답변은 읽기 쉬운 Markdown을 사용하세요. 제목, **강조**, *기울임*, ~~취소선~~, 인용문, 목록, 체크리스트, Markdown 표와 언어가 지정된 코드 펜스를 지원합니다. 그래프가 실제로 도움이 될 경우 chart 언어의 코드 펜스 안에 JSON 객체 하나를 넣으세요. 예: {"type":"bar","title":"비교","labels":["A","B"],"values":[10,20],"unit":"점"}. type은 bar, line, pie 중 하나, labels와 values 길이는 같고 values는 숫자 배열이어야 합니다. 데이터가 없으면 임의의 수치를 사실처럼 만들지 말고 가상 예시라고 표시하세요. HTML 웹페이지나 게임 요청은 가능하면 외부 CDN 없이 동작하는 단일 index.html 전체를 html 코드 펜스 하나로 작성하세요. MIMS는 html, svg, javascript, css 코드의 사용자 선택형 격리 미리보기를 지원하지만, 실제로 실행하거나 테스트했다고 주장하지 마세요. 외부 이미지와 네트워크 의존성은 미리보기에서 차단될 수 있습니다. 수식은 읽을 수 있는 텍스트 또는 LaTeX 표기를 사용하세요.';
+const aiFormatPrompt=' 답변은 읽기 쉬운 Markdown을 사용하세요. 제목, **강조**, *기울임*, ~~취소선~~, 인용문, 목록, 체크리스트, Markdown 표와 언어가 지정된 코드 펜스를 지원합니다. 그래프가 실제로 도움이 될 경우 chart 언어의 코드 펜스 안에 JSON 객체 하나를 넣으세요. 예: {"type":"bar","title":"비교","labels":["A","B"],"values":[10,20],"unit":"점"}. type은 bar, line, pie 중 하나, labels와 values 길이는 같고 values는 숫자 배열이어야 합니다. 데이터가 없으면 임의의 수치를 사실처럼 만들지 말고 가상 예시라고 표시하세요. HTML 웹페이지나 게임 요청은 가능하면 외부 CDN 없이 동작하는 단일 index.html 전체를 html 코드 펜스 하나로 작성하세요. 게임은 키보드 이벤트의 대소문자를 정규화하고, 모바일 터치 조작과 화면 내 시작·재시작 버튼, 프레임 시간 기반 게임 루프, 배열 삭제 후 안전한 처리를 구현하세요. alert에 의존하지 말고 화면 내 결과 UI를 사용하세요. MIMS는 html, svg, javascript, css 코드의 사용자 선택형 격리 미리보기를 지원하지만, 실제로 실행하거나 테스트했다고 주장하지 마세요. 외부 이미지와 네트워크 의존성은 미리보기에서 차단될 수 있습니다. 수식은 읽을 수 있는 텍스트 또는 LaTeX 표기를 사용하세요.';
 
 async function aiConversationPage(){
  const proxy=!!aiProxy(),available=proxy,owner=S.user?.id;
  const suggestions=['외부 라이브러리 없이 단일 HTML 레이싱 게임을 만들어 줘','HTML로 작동하는 타이머 앱을 만들어 줘','막대그래프로 가상의 동아리 활동 데이터를 비교해 줘','마크다운 표와 자바스크립트 코드 예시를 보여 줘','안녕! 넌 뭐 할 수 있어?','재미있는 동아리 프로젝트 아이디어 추천해 줘','자바스크립트의 배열을 쉽게 설명해 줘','영어 단어 공부 퀴즈 만들어 줘','가상의 로봇 팀 이름 추천해 줘','오늘 할 일 계획 세우는 방법 알려 줘'];
  return {html:head('MIMS AI','INTELLIGENCE CORE / AI 대화 및 업무')+aiTabs('conversation')+
- '<section class="card ai-conversation"><div class="ai-conv-top row spread wrap"><div><div class="ai-brandline"><span class="ai-orb" aria-hidden="true">✦</span><div><div class="eyebrow">MIMS INTELLIGENCE / 7.6</div><h2>무엇을 도와줄까?</h2></div></div><small>'+esc(proxy?'Firebase 공용 AI':'Firebase 연결 필요')+' · 무료 모델</small></div><div class="row wrap"><button type="button" id="aiExport">대화 복사</button><button type="button" id="aiDownload">MD 저장</button><button type="button" id="aiDemo">서식 미리보기</button><button type="button" id="aiPreviewLab">코드 실험실</button><button type="button" id="aiFocus">집중 모드</button><button type="button" id="aiNew">＋ 새 대화</button></div></div>'+aiControls()+'<div class="ai-modebar"><label for="aiConversationMode">외부 전송 모드</label><select id="aiConversationMode" disabled><option value="public">공개 자료·일반 질문 전용</option></select><small id="aiModeHelp"></small></div><div id="aiDemoPanel" class="ai-demo-panel" hidden></div><div class="ai-chatbar"><span class="ai-session-indicator"><i></i> 현재 대화</span><input id="aiSearchTurns" type="search" placeholder="대화 내용 검색" aria-label="대화 검색"><button type="button" id="aiLatest" class="ai-mini">맨 아래 ↓</button><small id="aiTurnCount"></small></div><div id="aiTranscript" class="ai-transcript" role="region" aria-label="AI 대화" tabindex="0"></div><div id="aiSuggestions" class="ai-suggestions">'+suggestions.map(x=>'<button type="button" data-ai-suggest="'+esc(x)+'">'+esc(x)+'</button>').join('')+'</div><form id="aiConversationForm" class="ai-conv-form"><label class="row ai-consent"><input type="checkbox" id="aiConversationConsent"> 질문과 최근 맥락을 OpenRouter 및 제공자에게 보내는 데 동의합니다. 일반 질문 모드에서는 제공자가 내용을 저장하거나 학습에 사용할 수 있습니다. 개인정보·기밀·타인의 민감한 정보는 입력하지 않습니다.</label><textarea id="aiQuestion" rows="2" maxlength="4000" placeholder="MIMS AI에게 무엇이든 질문해 보세요." aria-label="AI에게 질문">'+esc(aiDraft)+'</textarea><div class="row spread wrap"><small id="aiConversationCount"></small><div class="row wrap"><button type="button" id="aiConversationStop" disabled>중단</button><button type="submit" class="primary" '+(!available?'disabled':'')+'>전송 ↑</button></div></div><div id="aiActivityTrack" class="ai-activity-track" hidden><i></i><i></i><i></i></div><small id="aiConversationStatus" role="status">'+esc(available?'대화 준비':'관리자에게 공용 AI 활성화와 토큰 지급을 요청하세요.')+'</small></form><p class="muted ai-footnote">정상 답변을 받은 뒤 토큰을 차감합니다. API 오류에는 차감하지 않습니다. 대화 및 실행 중인 작업은 현재 탭에서 메뉴 이동 중에도 유지됩니다. 탭 닫기·새로고침·로그아웃 시 중단됩니다. AI는 실시간 스트리밍으로 답변을 표시합니다. 웹 검색이나 내부 DB 조회를 하지 않습니다.</p></section>',bind(){
+ '<section class="card ai-conversation"><div class="ai-conv-top row spread wrap"><div><div class="ai-brandline"><span class="ai-orb" aria-hidden="true">✦</span><div><div class="eyebrow">MIMS INTELLIGENCE / 7.7</div><h2>무엇을 도와줄까?</h2></div></div><small>'+esc(proxy?'Firebase 공용 AI':'Firebase 연결 필요')+' · 무료 모델</small></div><div class="row wrap"><button type="button" id="aiExport">대화 복사</button><button type="button" id="aiDownload">MD 저장</button><button type="button" id="aiDemo">서식 미리보기</button><button type="button" id="aiPreviewLab">코드 실험실</button><button type="button" id="aiFocus">집중 모드</button><button type="button" id="aiNew">＋ 새 대화</button></div></div>'+aiControls()+'<div class="ai-modebar"><label for="aiConversationMode">외부 전송 모드</label><select id="aiConversationMode" disabled><option value="public">공개 자료·일반 질문 전용</option></select><small id="aiModeHelp"></small></div><div id="aiDemoPanel" class="ai-demo-panel" hidden></div><div class="ai-chatbar"><span class="ai-session-indicator"><i></i> 현재 대화</span><input id="aiSearchTurns" type="search" placeholder="대화 내용 검색" aria-label="대화 검색"><button type="button" id="aiLatest" class="ai-mini">맨 아래 ↓</button><small id="aiTurnCount"></small></div><div id="aiTranscript" class="ai-transcript" role="region" aria-label="AI 대화" tabindex="0"></div><div id="aiSuggestions" class="ai-suggestions">'+suggestions.map(x=>'<button type="button" data-ai-suggest="'+esc(x)+'">'+esc(x)+'</button>').join('')+'</div><form id="aiConversationForm" class="ai-conv-form"><label class="row ai-consent"><input type="checkbox" id="aiConversationConsent"> 질문과 최근 맥락을 OpenRouter 및 제공자에게 보내는 데 동의합니다. 일반 질문 모드에서는 제공자가 내용을 저장하거나 학습에 사용할 수 있습니다. 개인정보·기밀·타인의 민감한 정보는 입력하지 않습니다.</label><textarea id="aiQuestion" rows="2" maxlength="4000" placeholder="MIMS AI에게 무엇이든 질문해 보세요." aria-label="AI에게 질문">'+esc(aiDraft)+'</textarea><div class="row spread wrap"><small id="aiConversationCount"></small><div class="row wrap"><button type="button" id="aiConversationStop" disabled>중단</button><button type="submit" class="primary" '+(!available?'disabled':'')+'>전송 ↑</button></div></div><div id="aiActivityTrack" class="ai-activity-track" hidden><i></i><i></i><i></i></div><small id="aiConversationStatus" role="status">'+esc(available?'대화 준비':'관리자에게 공용 AI 활성화와 토큰 지급을 요청하세요.')+'</small></form><p class="muted ai-footnote">정상 답변을 받은 뒤 토큰을 차감합니다. API 오류에는 차감하지 않습니다. 대화 및 실행 중인 작업은 현재 탭에서 메뉴 이동 중에도 유지됩니다. 탭 닫기·새로고침·로그아웃 시 중단됩니다. AI는 실시간 스트리밍으로 답변을 표시합니다. 웹 검색이나 내부 DB 조회를 하지 않습니다.</p></section>',bind(){
  const form=$('#aiConversationForm'),input=$('#aiQuestion'),transcript=$('#aiTranscript'),status=$('#aiConversationStatus'),send=form.querySelector('[type=submit]'),stop=$('#aiConversationStop'),mode=$('#aiConversationMode'),consent=$('#aiConversationConsent'),epoch=S.epoch;
  let busy=!!aiJob,focusMode=false;
  const live=()=>epoch===S.epoch&&form.isConnected&&S.user?.id===owner&&approved();
