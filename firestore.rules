@@ -10,7 +10,8 @@ service cloud.firestore {
   function admin(){return approved() && me().role in ['root','admin'];}
   function settings(){return /databases/$(database)/documents/settings/main;}
   function active(){return approved() && (root() || !exists(settings()) || get(settings()).data.maintenance == false);}
-  function channel(c){return active() && (c in ['1','2','3','4','5'] || (c == '6' && admin()));}
+  function extraChannel(c){return c in ['7','8','9','10','11','12','13','14','15','16','17','18','19','20'];}
+  function channel(c){return active() && (c in ['1','2','3','4','5'] || (c == '6' && admin()) || (extraChannel(c) && exists(channelConfig(c))));}
   function changed(keys){return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);}
   function str(v,n){return v is string && v.size() <= n;}
   function day(){return int((request.time.toMillis() + 32400000) / 86400000);}
@@ -206,10 +207,10 @@ service cloud.firestore {
   function timeoutPath(u){return /databases/$(database)/documents/chat_timeouts/$(u);}
   function channelConfig(c){return /databases/$(database)/documents/chat_channel_config/$(c);}
   function chatRate(c,u){return /databases/$(database)/documents/channels/$(c)/send_state/$(u);}
-  function chatTimedOut(){return exists(timeoutPath(uid())) && get(timeoutPath(uid())).data.at+duration.value(get(timeoutPath(uid())).data.seconds,'s')>request.time;}
+  function chatTimedOut(){return exists(timeoutPath(uid())) && get(timeoutPath(uid())).data.seconds>0 && get(timeoutPath(uid())).data.at+duration.value(get(timeoutPath(uid())).data.seconds,'s')>request.time;}
   function chatSlow(c){return exists(channelConfig(c))?get(channelConfig(c)).data.slow:0;}
-  function chatOpen(c){return channel(c) && !chatTimedOut() && (admin() || !exists(channelConfig(c)) || !get(channelConfig(c)).data.locked);}
-  function chatSendAllowed(c,m){return chatOpen(c) && (admin() || chatSlow(c)==0 || ((!exists(chatRate(c,uid())) || get(chatRate(c,uid())).data.at+duration.value(chatSlow(c),'s')<=request.time) && getAfter(chatRate(c,uid())).data.at==request.time && string(getAfter(chatRate(c,uid())).data.mid)==m));}
+  function chatOpen(c){return channel(c) && !chatTimedOut() && (admin() || !exists(channelConfig(c)) || !get(channelConfig(c)).data.locked) && (!exists(channelConfig(c)) || !get(channelConfig(c)).data.get('archived',false));}
+  function chatSendAllowed(c,m){return chatOpen(c) && (admin() || chatSlow(c)==0 || !exists(chatRate(c,uid())) || get(chatRate(c,uid())).data.at+duration.value(chatSlow(c),'s')<=request.time) && getAfter(chatRate(c,uid())).data.at==request.time && string(getAfter(chatRate(c,uid())).data.mid)==m;}
   function mayModerate(u){return active() && admin() && u!=uid() && exists(profile(u)) && get(profile(u)).data.role!='root' && (root() || get(profile(u)).data.role=='member');}
   match /chat_timeouts/{u} {
    allow get: if active() && (u==uid() || admin());
@@ -217,8 +218,8 @@ service cloud.firestore {
    allow create,update: if mayModerate(u) && request.resource.data.keys().hasOnly(['seconds','reason','actor','at']) && request.resource.data.seconds in [0,60,300,600,1800,3600,86400,604800,2419200] && str(request.resource.data.reason,200) && request.resource.data.actor==uid() && request.resource.data.at==request.time;
   }
   match /chat_channel_config/{c} {
-   allow get: if channel(c);
-   allow create,update: if channel(c) && admin() && request.resource.data.keys().hasOnly(['name','topic','locked','slow','actor','at']) && str(request.resource.data.name,40) && request.resource.data.name.size()>0 && str(request.resource.data.topic,200) && request.resource.data.locked is bool && request.resource.data.slow in [0,5,10,15,30,60,120,300,600] && request.resource.data.actor==uid() && request.resource.data.at==request.time;
+   allow get: if channel(c) || (active() && extraChannel(c));
+   allow create,update: if active() && admin() && (channel(c)||extraChannel(c)) && request.resource.data.keys().hasOnly(['name','topic','locked','slow','actor','at','archived','category']) && str(request.resource.data.name,40) && request.resource.data.name.size()>0 && str(request.resource.data.topic,200) && request.resource.data.locked is bool && request.resource.data.get('archived',false) is bool && (extraChannel(c)||!request.resource.data.get('archived',false)) && request.resource.data.get('category','general') in ['general','work','social'] && request.resource.data.slow in [0,5,10,15,30,60,120,300,600] && request.resource.data.actor==uid() && request.resource.data.at==request.time;
   }
   match /channels/{c}/send_state/{u} {
    allow get: if channel(c) && (u==uid() || admin());
