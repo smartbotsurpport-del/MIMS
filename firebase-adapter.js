@@ -21,6 +21,7 @@ async function read(table,filters,options={}){
  const p=await own(), admin=isAdmin(p);
  if(table==='applications'){if(!admin)throw Error('관리자 전용');return all(C('applications'),orderBy('created_at','desc'),limit(100));}
  if(table==='profiles'){if(eq('id')){const v=await get(P(eq('id')));return v?[convert(v)]:[]}return all(C('profiles'),...(admin?[]:[where('status','==','approved')]));}
+ if(table==='audit'){if(!admin)throw Error('관리자 전용');return all(C('audit'),orderBy('created_at','desc'),limit(100));}
  if(table==='settings'){const v=await get(D('settings','main'));return [v||{maintenance:false}]}
  if(table==='channels')return chatDirectory(admin);
  if(table==='leaders'){const gen=eq('generation');const ids=gen?(gen===5?[4]:[gen]):[1,3,4];const result=(await Promise.all(ids.filter(i=>i!==2||admin).map(async i=>{const v=await get(D(i===2?'classified':'leaders',i));return v?{...convert(v),generation:i}:null}))).filter(Boolean);const current=result.find(x=>x.generation===4);if(current?.successor_name&&(!gen||gen===5))result.push({generation:5,name:current.successor_name,note:'예상 교주 · 미확정'});return gen?result.filter(x=>x.generation===gen):result;}
@@ -117,7 +118,7 @@ const handlers={
  async list_invites(){return all(C('invites'))},
  async revoke_invite({iid}){await updateDoc(D('invites',iid),{remaining:0})},
  async manage_user({target,new_role,new_status}){const b=writeBatch(db);b.update(P(target),{role:new_role,status:new_status});log(b,'permission',target+' → '+new_role+'/'+new_status);await b.commit()},
- async set_maintenance({enabled}){await setDoc(D('settings','main'),{maintenance:enabled})},
+ async set_maintenance({enabled}){const p=await own();if(p?.role!=='root'||p.status!=='approved'||typeof enabled!=='boolean')throw Error('ROOT 전용');const b=writeBatch(db);b.set(D('settings','main'),{maintenance:enabled});log(b,'maintenance',enabled?'LOCKDOWN ON':'LOCKDOWN OFF');await b.commit()},
  async send_message({cid,content,reply,image}){const actor=uid();chatCid(cid);await chatCheck(cid);if(uid()!==actor)throw Error('로그인 변경');const id=nowId(),ref=chatMessage(cid,id),message={id,channel_id:cid,author:actor,body:content.trim(),reply_to:reply||null,created_at:stamp(),edited_at:null};if(message.body.length>2000||(!message.body&&!image))throw Error('메시지 내용 확인');const b=writeBatch(db);if(image){if(!validMedia(image))throw Error('이미지 크기 또는 형식 오류');b.set(ref,{...message,has_image:true});b.set(mediaRef(cid,id),{data:image,author:actor,created_at:stamp()})}else b.set(ref,message);b.set(D('channels',cid,'send_state',actor),{at:stamp(),mid:id});await b.commit()},
  async change_message({cid,mid,content,remove}){const channel=cid??currentChannel,ref=D('channels',channel,'messages',mid);if(remove){const old=await get(ref);if(!old)return;if(old.has_image===true){const batch=writeBatch(db);batch.delete(ref);batch.delete(mediaRef(channel,mid));await batch.commit()}else await deleteDoc(ref)}else await updateDoc(ref,{body:content.trim(),edited_at:stamp()})},
  async react({cid,mid,symbol}){const ref=D('channels',cid??currentChannel,'reactions',mid+'_'+uid()+'_'+symbol);await runTransaction(db,async t=>{const d=await t.get(ref);if(d.exists())t.delete(ref);else t.set(ref,{message_id:mid,user_id:uid(),emoji:symbol})})},
