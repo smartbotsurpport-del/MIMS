@@ -29,7 +29,7 @@ async function identity(req){
  // The UID is taken from that same signed token, never from caller-supplied body data.
  const base='https://firestore.googleapis.com/v1/projects/'+PROJECT+'/databases/(default)/documents/';
  const headers={Authorization:'Bearer '+token};
- const [profile,settings]=await Promise.all([fetch(base+'profiles/'+encodeURIComponent(uid),{headers}),fetch(base+'settings/main',{headers})]);
+ const [profile,settings]=await Promise.all([fetch(base+'profiles/'+encodeURIComponent(uid),{headers,signal:AbortSignal.timeout(10000)}),fetch(base+'settings/main',{headers,signal:AbortSignal.timeout(10000)})]);
  if(!profile.ok||(!settings.ok&&settings.status!==404))throw Error('접근 권한 확인 실패');
  const p=(await profile.json()).fields||{},cfg=settings.ok?(await settings.json()).fields||{}:{};
  const role=p.role?.stringValue,status=p.status?.stringValue;
@@ -47,6 +47,7 @@ export default {async fetch(req,env){
  if(['/config','/quota','/grant'].includes(url.pathname)&&!who.admin)return fail('관리자 전용',403);
  let body={};try{if(['PUT','POST'].includes(req.method)||(req.method==='DELETE'&&req.body))body=await readJson(req)}catch{return fail('요청 형식 또는 용량 오류')}
  if(url.pathname==='/grant'){
+  if(who.role!=='root')return fail('ROOT 전용',403);
   if(typeof body.target!=='string'||!body.target||body.target.length>128||body.target.includes('/')||!Number.isSafeInteger(body.amount)||body.amount===0||Math.abs(body.amount)>100000)return fail('지급 대상 및 수량 오류');
   const target=await fetch('https://firestore.googleapis.com/v1/projects/'+PROJECT+'/databases/(default)/documents/profiles/'+encodeURIComponent(body.target),{headers:{Authorization:req.headers.get('Authorization')},signal:AbortSignal.timeout(10000)}).catch(()=>null);if(!target)return fail('지급 대상 확인 시간 초과',503);
   if(!target.ok)return fail('대상 계정 확인 실패',403);
@@ -64,7 +65,7 @@ export class AIState{
   if(path==='/status'){const c=await this.ctx.storage.get('config');return json({version:7,configured:!!c?.key||Object.keys(c?.overrides||{}).length>0,model:MODELS.includes(c?.model)?c.model:MODELS[0],shared:true,models:MODELS,prices:PRICES,overrides:MODELS.filter(m=>!!c?.overrides?.[m])})}
   if(path==='/wallet'){const w=await this.ctx.storage.transaction(async tx=>{const k=walletKey(who.uid),v=recover(await tx.get(k)||emptyWallet());await tx.put(k,v);return v});return json({balance:w.balance,history:w.history,pending:!!w.pending})}
   if(path==='/grant'){
-   if(!who.admin)return fail('관리자 전용',403);
+   if(who.role!=='root')return fail('ROOT 전용',403);
    const {target,amount}=body;if(typeof target!=='string'||!Number.isSafeInteger(amount)||!amount||Math.abs(amount)>100000)return fail('지급 요청 오류');
    const v=await this.ctx.storage.transaction(async tx=>{const k=walletKey(target),w=recover(await tx.get(k)||emptyWallet());if(w.balance+amount<0||w.balance+amount+(w.pending?.cost||0)>1000000)return null;w.balance+=amount;event(w,amount,amount>0?'관리자 지급':'관리자 회수');await tx.put(k,w);return w.balance});
    return v===null?fail('잔액 범위 초과'):json({balance:v})
@@ -102,7 +103,7 @@ export class AIState{
   const reserve=await this.ctx.storage.transaction(async tx=>{
    const w=recover(await tx.get(wk)||emptyWallet());if(w.pending)return {error:'이미 처리 중인 질문이 있습니다.',status:409};if(w.balance<cost){await tx.put(wk,w);return {error:'AI 토큰 부족 · 관리자에게 지급을 요청하세요.',status:402}}
    let q=await tx.get('quota');if(!q||q.day!==day)q={day,total:0,users:{}};const minute=Math.floor(Date.now()/60000);if(q.minute!==minute){q.minute=minute;q.burst=0}if(q.total>=1000||q.burst>=20)return {error:'공용 AI 요청 한도 초과',status:429};
-   q.total++;q.burst=(q.burst||0)+1;await tx.put('quota',q);
+   const userQuota=Object.hasOwn(q.users,who.uid)?q.users[who.uid]:{total:0,minute,burst:0};if(userQuota.minute!==minute){userQuota.minute=minute;userQuota.burst=0}if(userQuota.total>=100||userQuota.burst>=3)return {error:'개인 AI 요청 한도 초과',status:429};userQuota.total++;userQuota.burst++;Object.defineProperty(q.users,who.uid,{value:userQuota,enumerable:true,writable:true,configurable:true});q.total++;q.burst=(q.burst||0)+1;await tx.put('quota',q);
    w.balance-=cost;w.pending={id:requestId,cost,at:Date.now()};await tx.put(wk,w);return {balance:w.balance}
   });
   if(reserve.error)return fail(reserve.error,reserve.status);
