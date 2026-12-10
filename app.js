@@ -559,7 +559,7 @@ function aiResearchBind(live){const mode=$('#aiSearchMode'),query=$('#aiSearchQu
 function aiSelection(){const model=$('#aiPickModel')?.value,effort=$('#aiPickEffort')?.value,tier=AI_MODELS.find(x=>x[0]===model)?.[2];if(!tier||!Object.hasOwn(AI_PRICES[tier],effort))throw Error('모델 또는 노력 선택을 확인하세요.');return Object.freeze({model,effort,tier,fallback:!!$('#aiFallback')?.checked,compat:!!$('#aiCompat')?.checked,style:$('#aiStyle')?.value||'balanced',role:aiRole,...aiResearchSelection(),...aiTiming($('#aiTotalSec')?.value,$('#aiIdleSec')?.value),owner:S.user?.id,epoch:S.epoch})}
 function aiModelReady(){return !!aiConfigured?.enabled&&(aiConfigured.shared||aiConfigured.overrides?.includes(aiChoice))}
 function aiPrice(){return AI_PRICES[AI_MODELS.find(x=>x[0]===aiChoice)?.[2]]?.[aiEffort]??null}
-function aiAbortText(signal){return signal.reason==='idle'?'스트림 무응답 제한에 도달했습니다. 미완성 답변은 보존됩니다.':signal.reason==='connection'?'Firebase 연결 오류로 요청을 중단했습니다.':signal.reason==='timeout'?'응답 시간 제한에 도달했습니다. 생성이 완료되지 않은 요청은 토큰을 차감하지 않습니다.':signal.reason==='manual'?'사용자가 답변 대기를 중단했습니다. 응답 전이라면 토큰 차감 없음.':'화면 이동 또는 권한 변경으로 답변 대기가 종료되었습니다.'}
+function aiAbortText(signal){return signal.reason==='idle'?'대기 시간이 초과되었습니다. 거래 내역을 확인하세요.':signal.reason==='connection'?'Firebase 연결 오류로 요청을 중단했습니다.':signal.reason==='timeout'?'응답 시간 제한에 도달했습니다. 서버 처리 상태는 거래 내역에서 확인하세요.':signal.reason==='manual'?'사용자가 답변 대기를 중단했습니다. 서버 처리가 계속될 수 있으니 거래 내역에서 잔액을 확인하세요.':'화면 이동 또는 권한 변경으로 답변 대기가 종료되었습니다.'}
 const AI_TASKS={summary:['채팅 요약','핵심 주제, 결정사항, 미해결 사항을 한국어로 요약하세요.'],tasks:['할 일 추출','명시된 할 일, 담당자(자료에 있을 때만), 기한을 추출하세요. 모르는 것은 미정으로 표기하세요.'],minutes:['회의록 작성','회의록 형식으로 논의, 결정, 후속 작업을 정리하세요.'],notice:['공지 초안','제공된 사실에 근거해 간결한 한국어 공지 초안을 작성하세요.'],ideas:['아이디어 생성','주어진 주제에 맞는 실현 가능한 창작 아이디어를 제안하세요.'],rewrite:['문장 다듬기','입력 문장을 자연스럽고 명확한 한국어로 다듬으세요.'],reply:['답장 초안','제공된 대화에 대한 정중한 답장 초안을 작성하세요.'],translate:['번역','요청된 언어로 자연스럽게 번역하세요. 목표 언어가 없다면 한국어와 영어 사이에서 번역하세요.'],coding:['코딩 도우미','코드 작성 및 오류 해결을 도와주고 실행하지 않은 코드를 실행했다고 말하지 마세요.'],study:['공부 도우미','질문의 핵심 개념과 풀이 과정을 이해하기 쉽게 설명하세요.'],quiz:['퀴즈 만들기','입력 자료에 근거해 연습 문제와 정답 및 해설을 작성하세요.'],plan:['계획 세우기','목표를 실행 가능한 단계와 체크리스트로 나누세요.'],debug:['코드 디버깅','제공된 코드와 오류를 바탕으로 원인 후보, 수정 코드 및 검증 방법을 설명하세요.'],compare:['비교 분석','제공된 선택지를 기준별로 비교하고 불확실한 점을 표시하세요.'],brainstorm:['브레인스토밍','서로 다른 아이디어를 제안하고 구현 난이도와 첫 단계를 설명하세요.']};
 let aiKey='',aiModel=AI_MODELS[0][0],aiAbort=null,aiPrefill='',aiLocalCalls=0,aiLocalDay='';
 function aiCancel(reason='navigation'){if(aiJob){if(!aiJob.committing||reason!=='manual')aiJob.controller.abort(reason);return}aiAbort?.abort(reason);aiAbort=null}
@@ -600,12 +600,15 @@ function aiProxy(){return !!S.db}
 function aiOptions(selected){return AI_MODELS.map(([id,label,tier])=>'<option value="'+esc(id)+'" '+(id===selected?'selected':'')+'>'+esc(AI_TIERS[tier]+' · '+label)+'</option>').join('')}
 function aiRedact(s){return String(s).replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,'[이메일]').replace(/(?<!\d)01[016789][ -]?\d{3,4}[ -]?\d{4}(?!\d)/g,'[전화번호]').replace(/\b\d{6}-?[1-4]\d{6}\b/g,'[번호]').replace(/(?:학번|학생번호)\s*[:：]?\s*\d{3,10}/g,'[학번]')}
 async function aiApi(path,method='GET',data,signal){
+ if(!['/status','/wallet','/grant','/generate'].includes(path))throw Error('지원하지 않는 보안 서버 요청');
  if(signal?.aborted)throw new DOMException('요청 중단','AbortError');
- if(path==='/status')return rpc('ai_status');
- if(path==='/wallet')return rpc('ai_wallet');
- if(path==='/grant')return rpc('ai_grant',data);
- if(path==='/config')return rpc('ai_config',{...data,remove:method==='DELETE'});
- throw Error('지원하지 않는 Firebase AI 요청');
+ const token=await S.db.auth.getIdToken();
+ const payload=method==='POST'?{...data,requestId:data?.requestId||crypto.randomUUID()}:undefined;
+ const combined=signal?AbortSignal.any([signal,AbortSignal.timeout(170000)]):AbortSignal.timeout(90000);
+ const res=await fetch('https://mims-security.onrender.com'+path,{method,signal:combined,credentials:'omit',cache:'no-store',headers:{Authorization:'Bearer '+token,...(payload?{'Content-Type':'application/json'}:{})},body:payload?JSON.stringify(payload):undefined});
+ const v=await res.json().catch(()=>null);
+ if(!res.ok||!v){const e=Error(typeof v?.error==='string'?v.error:'보안 서버 연결 오류 · 잔액을 확인하세요.');e.status=res.status;e.retryable=v?.retryable===true;throw e}
+ return v;
 }
 let aiCatalogCache=null,aiCatalogAt=0;
 async function aiCatalog(){if(aiCatalogCache&&Date.now()-aiCatalogAt<120000)return aiCatalogCache;const res=await fetch('https://openrouter.ai/api/v1/models',{signal:AbortSignal.timeout(10000),credentials:'omit'});if(!res.ok)throw Error('모델 목록 조회 실패');const data=(await res.json()).data;if(!Array.isArray(data))throw Error('모델 목록 오류');aiCatalogCache=data;aiCatalogAt=Date.now();return data}
@@ -623,82 +626,26 @@ function aiRoutes(model,effort,catalog,config,fallback,compat){
 }
 const aiPublicProvider=()=>({data_collection:'allow',zdr:false,require_parameters:false,allow_fallbacks:true,max_price:{prompt:0,completion:0}});
 function aiSafeError(v){return String(v?.error?.message||'').replace(/sk-or-v1-[A-Za-z0-9_-]+/gi,'[키 숨김]').replace(/https?:\/\/\S+/g,'[링크]').slice(0,500)}
-async function aiEligibleModels(key){const r=await fetch('https://openrouter.ai/api/v1/models/user',{credentials:'omit',signal:AbortSignal.timeout(12000),headers:{Authorization:'Bearer '+key}});if(!r.ok)return null;const v=await r.json();return Array.isArray(v.data)?new Set(v.data.map(x=>x.id)):null}
-
-/* V7.4.2: incremental OpenRouter SSE, UTF-8 safe. */
-async function aiReadResponse(response,signal,requested,onChunk=()=>{},onState=()=>{},idleSec=90){
- if(!response.ok||!response.headers.get('Content-Type')?.toLowerCase().includes('text/event-stream'))return response.json().catch(()=>null);
- if(!response.body)throw Error('스트림을 읽을 수 없습니다. 토큰 차감 없음.');
- const reader=response.body.getReader(),decoder=new TextDecoder();
- let buffer='',data=[],answer='',model='',finish=null,usage=null,error=null,done=false,received=false;
- function dispatch(){
-  if(!data.length)return;const raw=data.join('\n');data=[];
-  if(raw==='[DONE]'){done=true;return}
-  let v;try{v=JSON.parse(raw)}catch{throw Error('AI 스트림 형식 오류 · 토큰 차감 없음.')}
-  if(v.error){error=v.error;return}
-  if(v.model){if(!aiSameModel(v.model,requested))throw Error('요청 모델과 응답 모델 불일치 · 토큰 차감 없음.');model=v.model}
-  if(v.usage)usage=v.usage;
-  const c=v.choices?.[0];if(!c)return;
-  if(c.error){error=c.error;return}
-  if(c.finish_reason)finish=c.finish_reason;
-  if(finish==='error'||finish==='content_filter'){error={code:502,message:'생성 도중 응답이 실패 또는 제한되었습니다.'};return}
-  const delta=c.delta?.content;
-  if(typeof delta==='string'&&delta){if(answer.length+delta.length>120000)throw Error('답변 표시 한도 초과 · 토큰 차감 없음.');answer+=delta;received=true;onChunk(delta,answer,model||requested)}
-  else if(!received&&(c.delta?.reasoning||c.delta?.reasoning_details))onState('모델 추론 중 · 답변 기다리는 중');
- }
- function consume(line){if(line.endsWith('\r'))line=line.slice(0,-1);if(!line){dispatch();return}if(line.startsWith(':')){if(!received)onState('제공자 연결 유지 중 · 답변 기다리는 중');return}if(line.startsWith('data:'))data.push(line.slice(5).replace(/^ /,''))}
- let idle;const idleMs=aiTiming(360,idleSec).idle*1000;
- try{
-  while(!done&&!error){if(signal.aborted)throw new DOMException('요청 중단','AbortError');
-   const result=await Promise.race([reader.read(),new Promise((_,reject)=>{idle=setTimeout(()=>reject(Error((idleMs/1000)+'초 동안 네트워크 데이터가 없어 연결을 종료했습니다. 토큰 차감 없음.')),idleMs)})]);clearTimeout(idle);
-   if(result.done){buffer+=decoder.decode();if(buffer)consume(buffer);dispatch();break}
-   buffer+=decoder.decode(result.value,{stream:true});if(buffer.length>1000000)throw Error('스트림 이벤트가 너무 큽니다. 토큰 차감 없음.');
-   let pos;while((pos=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,pos);buffer=buffer.slice(pos+1);consume(line);if(done||error)break}
-  }
-  if(error)return {error,streamPartial:received};
-  if(!done||!['stop','length'].includes(finish))throw Error('응답 스트림이 정상 완료되기 전에 끊겼습니다. 토큰 차감 없음.');
-  return {model,usage,choices:[{message:{content:answer},finish_reason:finish}]};
- }finally{clearTimeout(idle);try{reader.cancel().catch(()=>{})}catch{}}
-}
-
 async function aiGenerate(task,text,signal,publicOnly=true,history=null,onProgress=()=>{},selection=aiSelection(),onChunk=()=>{}){
- if(!approved()||!publicOnly||!(task==='conversation'||Object.hasOwn(AI_TASKS,task))||!text.trim()||text.length>10000)throw Error('공개 자료 전용 AI입니다. 입력 내용을 확인하세요.');
- await refreshIdentity();if(!approved()||signal.aborted)throw Error('요청이 취소되었거나 권한이 변경되었습니다. 토큰 차감 없음.');
- const {owner,model,effort,style,tier,fallback,compat,epoch,role}=selection;
- const check=()=>{if(signal.aborted||S.user?.id!==owner||(aiJob?.controller.signal!==signal&&S.epoch!==epoch)||!approved())throw new DOMException('요청 중단','AbortError')};check();
- const config=await aiApi('/status'),catalog=await aiCatalog().catch(()=>null),routes=aiRoutes(model,effort,catalog,config,fallback,compat);
- if(!routes.length)throw Error('선택 등급에 사용 가능한 무료 모델 또는 키가 없습니다. 토큰 차감 없음.');
- let lastError='무료 모델 연결 실패',attempts=0;const blocked=new Set(),diagnosed=new Map();
- for(const r of routes){
-  check();if(AI_MODELS.find(x=>x[0]===r.route)?.[2]!==tier||(!fallback&&r.route!==model)||(!compat&&(r.effort!==effort||r.basic)))throw Error('모델 선택 불일치 · 토큰 차감 없음.');
-  if(blocked.has(r.route+'|'+r.scope))continue;
-  let prepare;try{prepare=await rpc('ai_prepare',{model:r.bill,effort:r.effort,scope:r.scope})}catch(e){lastError=e.message||'키 또는 잔액 확인 실패';continue}check();
-  const messages=aiRequestMessages(task,text,history),styles={balanced:'질문에 적합한 길이로 답하세요.',short:'핵심만 짧고 명확하게 답하세요.',detailed:'근거, 예시, 단계를 포함해 상세히 답하세요.'};const roles={coding:'코딩 질문에서는 실행 가능한 완전한 코드, 오류 처리 및 테스트 방법을 우선하세요.',study:'학생 수준에 맞춰 단계적으로 설명하고 필요한 경우 예시와 연습 문제를 제공하세요.',creative:'독창적인 아이디어와 다양한 대안을 제시하세요.',review:'가정과 한계, 반례, 개선점을 분리하여 검토하세요.'};messages[0]={...messages[0],content:messages[0].content+' '+(styles[style]||styles.balanced)+' '+(task==='conversation'?roles[role]||'':'')};if(selection.research){messages[0].content+=' '+aiResearchInstruction(selection.research);const last=messages.length-1;messages[last]={...messages[last],content:aiResearchPrompt(selection.research)+'\n\n원래 사용자 질문 (이 질문에 답하세요):\n'+messages[last].content}}
-  const payload=r.basic?{model:r.route,messages}:{model:r.route,messages,max_tokens:r.effort==='xhigh'?16384:r.effort==='high'?8192:r.effort==='medium'?4096:2048,reasoning:{effort:r.effort}};
-  for(const explicit of [true,false]){
-   check();if(++attempts>8)throw Error(lastError+' · 재시도 한도 · 토큰 차감 없음.');
-   onProgress((attempts>1?'재연결 '+attempts+' · ':'AI 연결 · ')+(AI_MODELS.find(x=>x[0]===r.route)?.[1]||r.route)+' · '+(r.basic?'기본 추론':AI_EFFORT[r.effort])+' · '+r.cost+'T · '+(r.scope==='shared'?'공통 키':'모델별 키'));
-   const response=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',signal,credentials:'omit',headers:{Authorization:'Bearer '+prepare.key,'Content-Type':'application/json','HTTP-Referer':'https://smartbotsurpport-del.github.io/MIMS/','X-Title':'MIMS AI'},body:JSON.stringify({...payload,stream:true,...(explicit?{provider:aiPublicProvider()}: {})})});
-   let streamed=false;const v=await aiReadResponse(response,signal,r.route,(delta,whole,actual)=>{check();streamed=true;onChunk(delta,whole,actual)},onProgress,selection.idle);
-   if(!response.ok||v?.error){const code=response.ok?(Number(v.error.code)||502):response.status,msg=aiSafeError(v),step=String(v?.error?.metadata?.failed_routing_step||'').slice(0,100);
-    lastError=aiErrorMessage(code,v,response.headers.get('Retry-After'))+(msg?' / 원본: '+msg:'')+(step?' / 실패 단계: '+step:'');
-    if(streamed||v?.streamPartial)throw Error(lastError+' · 생성 중 연결 오류 · 토큰 차감 없음.');
-    if(code===429&&v?.error?.metadata?.limit_source!=='upstream_provider_shared_pool')throw Error(lastError+' · 토큰 차감 없음.');
-    if(code===404){if(explicit)continue;let eligible=diagnosed.get(r.scope);if(!diagnosed.has(r.scope)){eligible=await aiEligibleModels(prepare.key).catch(()=>null);diagnosed.set(r.scope,eligible)}if(eligible&&!eligible.has(r.route)){blocked.add(r.route+'|'+r.scope);lastError+=' / 이 키의 이용 가능 모델 목록에 해당 모델이 없음';}break}
-    if(code===400&&/reasoning|effort|parameter|unsupported|invalid/i.test(msg)){if(explicit)continue;break}
-    if(code===429||code===401||code===403||code===402){blocked.add(r.route+'|'+r.scope);break}
-    if(code>=500)break;throw Error(lastError+' · 토큰 차감 없음.');
-   }
-   const returned=typeof v?.model==='string'?v.model:'',answer=v?.choices?.[0]?.message?.content;
-   if(!returned||!aiSameModel(returned,r.route))throw Error('요청 모델과 응답 모델 불일치 · 토큰 차감 없음.');
-   if(typeof answer!=='string'||!answer.trim()||['error','content_filter'].includes(v.choices[0].finish_reason)){lastError='정상 답변을 받지 못했습니다.';break}
-   if(Number(v.usage?.cost||0)>0)throw Error('예상하지 않은 유료 응답 · MIMS 토큰 차감 없음. 관리자에게 알리세요.');
-   check();await refreshIdentity();check();onProgress('답변 수신 · 토큰 결제 확인 중');
-   const charge=await rpc('ai_charge_success',{model:r.bill,effort:r.effort,owner});if(S.user?.id===owner)aiBalance=charge.balance;
-   return {answer:answer.slice(0,120000),model:returned,cost:charge.cost,balance:charge.balance,finishReason:v.choices[0]?.finish_reason,usage:{prompt:Number(v.usage?.prompt_tokens)||0,completion:Number(v.usage?.completion_tokens)||0},compat:r.basic,fallback:r.route!==model||r.effort!==effort,autoRouter:false,effort:r.effort};
-  }
+ if(!approved()||!publicOnly||!(task==='conversation'||Object.hasOwn(AI_TASKS,task))||!text.trim()||text.length>10000)throw Error('공개 자료 전용 AI입니다.');
+ await refreshIdentity();
+ const {owner,model,effort,fallback,compat,style,role}=selection;
+ const check=()=>{if(signal.aborted||S.user?.id!==owner||!approved())throw new DOMException('요청 중단','AbortError')};check();
+ const cfg=await aiApi('/status','GET',undefined,signal);
+ if(!cfg.enabled)throw Error('보안 서버 AI 활성화 대기 중');
+ const routes=aiRoutes(model,effort,null,cfg,fallback,compat);
+ if(!routes.length)throw Error('지원 모델 없음');
+ const prompt=selection.research?aiResearchPrompt(selection.research)+'\n\n원래 사용자 질문:\n'+text:text;
+ let last;
+ for(const r of routes.slice(0,3)){
+  check();onProgress('보안 서버 연결 · '+r.cost+'T · '+r.route);
+  try{
+   const v=await aiApi('/generate','POST',{model:r.route,effort:r.effort,task,style,role,basic:r.basic,text:prompt,history:history||[],consent:true},signal);
+   check();if(S.user?.id===owner)aiBalance=v.balance;onChunk(v.answer,v.answer,v.model);
+   return {...v,compat:r.basic,fallback:r.route!==model||r.effort!==effort,autoRouter:false};
+  }catch(e){last=e;if(!e.retryable||signal.aborted)throw e}
  }
- throw Error(lastError+' · 등급 유지 · 토큰 차감 없음.');
+ throw last||Error('모델 연결 실패');
 }
 function aiJobMetrics(job){if(!job)return '';const elapsed=Math.floor((Date.now()-job.started)/1000),chars=job.record.partial?.length||0;return (job.committing?'잔액 확인 중':elapsed+'초 / '+job.total+'초')+' · '+chars.toLocaleString('ko-KR')+'자 · '+job.chunks+' 조각'+(job.firstAt?' · 첫 출력 '+((job.firstAt-job.started)/1000).toFixed(1)+'초':' · 첫 출력 대기')}
 function aiControls(){return '<div class="ai-controlbar"><label>모델<select id="aiPickModel">'+aiOptions(aiChoice)+'</select></label><label>추론 노력<select id="aiPickEffort"></select></label><div class="ai-wallet"><small>AI TOKEN</small><b id="aiBalance">—</b><span id="aiCost"></span><button type="button" id="aiWalletRefresh" title="잔액 새로고침">↻</button><button type="button" id="aiWalletHistory">내역</button><button type="button" id="aiCheckModels">모델 상태</button></div></div><div id="aiWalletNote" class="muted ai-wallet-note"></div><div id="aiWalletLog" hidden></div><div class="ai-advanced"><label><input id="aiFallback" type="checkbox" '+(aiFallback?'checked':'')+'> 동일 등급 모델만 자동 대체</label><label><input id="aiCompat" type="checkbox" '+(aiCompat?'checked':'')+'> 추론 호환 자동 재시도</label><small class="muted">선택 모델 고정. 호환 재시도는 기본 활성화: 선택 노력 연결 실패 시 동일 모델의 기본 요청으로만 재시도하고 기본 요금을 적용합니다. 정확한 노력만 원하면 호환 재시도를 끄세요. 등급 변경은 항상 금지됩니다.</small><label>답변 스타일 <select id="aiStyle"><option value="balanced">균형</option><option value="short">간결</option><option value="detailed">상세</option></select></label></div><details class="v81-runtime" open><summary>실행 설정 / 타임아웃</summary><div class="v81-runtime-grid"><label>전체 시간 제한<select id="aiTotalSec">'+AI_TIMEOUTS.map(v=>'<option value="'+v+'" '+(v===aiTotalSec?'selected':'')+'>'+v/60+'분</option>').join('')+'</select></label><label>네트워크 무응답 제한<select id="aiIdleSec">'+AI_IDLE.map(v=>'<option value="'+v+'" '+(v===aiIdleSec?'selected':'')+'>'+v+'초</option>').join('')+'</select></label><label>대화 역할<select id="aiRole">'+Object.entries(AI_ROLES).map(([k,v])=>'<option value="'+k+'" '+(k===aiRole?'selected':'')+'>'+v+'</option>').join('')+'</select></label></div><small>전체 제한은 요청부터 답변 수신까지입니다. 무응답 제한은 스트림의 네트워크 데이터 기준이며 제공자의 연결 유지 신호도 포함합니다. 제공자 자체 제한은 별도입니다.</small><div id="aiRuntimeMetrics" class="v81-metrics" role="status">작업 대기</div></details>'+aiResearchSettings()}
@@ -706,26 +653,20 @@ function aiBindControls(live,update){
  const m=$('#aiPickModel'),e=$('#aiPickEffort'),b=$('#aiBalance'),note=$('#aiWalletNote');let history=[];
  function paint(){if(!live())return;const tier=AI_MODELS.find(x=>x[0]===aiChoice)?.[2]||'mid',prices=AI_PRICES[tier];m.value=aiChoice;if(!Object.hasOwn(prices,aiEffort))aiEffort='medium';e.innerHTML=Object.keys(prices).map(k=>'<option value="'+k+'">'+AI_EFFORT[k]+' · '+prices[k]+'T</option>').join('');e.value=aiEffort;b.textContent=aiBalance===null?'—':aiBalance.toLocaleString('ko-KR')+' T';$('#aiCost').textContent='최대 '+aiPrice()+'T';update?.()}
  function log(){const box=$('#aiWalletLog');box.replaceChildren();for(const item of history){const line=document.createElement('p');line.textContent=new Date(item.at).toLocaleString('ko-KR')+' · '+item.reason+' · '+(item.delta>0?'+':'')+item.delta+'T';box.append(line)}if(!history.length)box.textContent='아직 거래 내역이 없습니다.'}
- async function reload(){if(!live())return;try{if(!aiProxy())throw Error('Firebase 연결 필요');const status=await aiApi('/status');if(status.version!==73)throw Error('Firebase V7.3 업데이트 필요');const w=await aiApi('/wallet');if(live()){aiBalance=w.balance;aiReady=status.configured===true;aiConfigured=status;aiPending=w.pending===true;history=w.history||[];note.textContent=aiPending?'서버에서 이전 질문 처리 중 · 완료 후 잔액을 새로고침하세요.':!aiReady?'관리자 API 키 등록 필요':aiBalance<aiPrice()?'AI 토큰 부족 · 관리자에게 요청하세요.':'Firestore 잔액 확인 완료';log();paint()}}catch(error){if(live()){aiReady=false;aiBalance=null;aiPending=false;note.textContent=error.message;paint()}}}
+ async function reload(){if(!live())return;try{if(!aiProxy())throw Error('Firebase 연결 필요');const status=await aiApi('/status');if(status.version!==9)throw Error('보안 서버 V9 업데이트 필요');const w=await aiApi('/wallet');if(live()){aiBalance=w.balance;aiReady=status.enabled===true;aiConfigured=status;aiPending=w.pending===true;history=w.history||[];note.textContent=aiPending?'서버에서 이전 질문 처리 중 · 완료 후 잔액을 새로고침하세요.':!aiReady?'서버 AI 활성화 필요':aiBalance<aiPrice()?'AI 토큰 부족 · 관리자에게 요청하세요.':'보안 서버 잔액 확인 완료';log();paint()}}catch(error){if(live()){aiReady=false;aiBalance=null;aiPending=false;note.textContent=error.message;paint()}}}
  $('#aiTotalSec').onchange=e=>{aiTotalSec=aiTiming(e.target.value,aiIdleSec).total};$('#aiIdleSec').onchange=e=>{aiIdleSec=aiTiming(aiTotalSec,e.target.value).idle};$('#aiRole').onchange=e=>{aiRole=Object.hasOwn(AI_ROLES,e.target.value)?e.target.value:'general'};$('#aiFallback').onchange=e=>{aiFallback=e.target.checked};$('#aiCompat').onchange=e=>{aiCompat=e.target.checked};$('#aiStyle').value=aiStyle;$('#aiStyle').onchange=e=>{aiStyle=e.target.value};m.onchange=()=>{aiChoice=m.value;paint()};e.onchange=()=>{aiEffort=e.value;paint()};$('#aiWalletRefresh').onclick=reload;$('#aiCheckModels').onclick=safe(async()=>{const list=await aiCatalog();if(!live())return;note.textContent=AI_MODELS.map(([id,label])=>label+': '+(list.some(x=>x.id===id)?'목록 등록':'현재 목록 없음')).join(' · ')+' (실제 제공자 연결은 별도)'});$('#aiWalletHistory').onclick=()=>{$('#aiWalletLog').hidden=!$('#aiWalletLog').hidden};paint();reload();aiResearchBind(live);for(const id of ['aiTotalSec','aiIdleSec','aiRole'])$('#'+id).disabled=!!aiJob;$('#aiRuntimeMetrics').textContent=aiJob?aiJobMetrics(aiJob):aiLastStatus||'작업 대기';return {paint,reload};
 }
 function aiErrorMessage(code,body,retry){const msg=String(body?.error?.message||'').toLowerCase();if(code===401)return '401 · API 키가 유효하지 않습니다. 관리자 설정에서 다시 등록하세요.';if(code===402)return '402 · OpenRouter 잔액 또는 키 예산 제한을 확인하세요.';if(code===429)return '429 · '+(body?.error?.metadata?.limit_source==='upstream_provider_shared_pool'?'모델 제공자 일시 혼잡. ':body?.error?.metadata?.limit_source==='openrouter_free_tier_per_minute'?'OpenRouter 계정 분당 무료 한도 초과. ':'OpenRouter 또는 제공자 요청 한도 초과. ')+(retry&&/^\d+$/.test(retry)?retry+'초 후 다시 시도하세요.':'사용량을 확인하고 잠시 후 다시 시도하세요.');if(code===403)return '403 · OpenRouter 계정의 권한, 예산 또는 데이터 정책 제한을 확인하세요.';if(code===404||/no endpoints|privacy|data policy|zdr|data collection/.test(msg))return code+' · '+(/data policy|privacy|zdr|data collection/.test(msg)?'OpenRouter 계정 또는 키의 개인정보 정책에 맞는 제공자가 없습니다. ':'현재 모델/요청 옵션에 맞는 제공자가 없습니다. ')+( /parameter|reasoning/.test(msg)?'최저 노력 호환 모드를 사용해 보세요. ':'같은 모델의 기본 요청으로 재시도할 수 있습니다. ')+'일반 질문 모드는 공개 자료에만 사용하세요. 기본 요청에서도 실패하면 관리자 통제실의 실제 연결 진단을 실행하세요.';return code+' · 무료 모델 호출 실패. 잠시 후 다시 시도하거나 모델을 변경하세요.'}
-async function aiQuota(scope='shared'){const key=await rpc('ai_admin_key',{scope});if(!key)throw Error('선택한 키가 없습니다.');const response=await fetch('https://openrouter.ai/api/v1/key',{headers:{Authorization:'Bearer '+key},credentials:'omit',signal:AbortSignal.timeout(12000)});if(!response.ok)throw Error(aiErrorMessage(response.status,null));const q=(await response.json()).data?.free_model_daily_requests;return {quota:q&&Number.isFinite(q.limit)?{used:q.used,limit:q.limit,remaining:q.remaining}:null}}
-function aiQuotaLabel(v){const q=v.quota;return q?'OpenRouter 무료 요청: '+q.used+' / '+q.limit+'회 · 남은 '+q.remaining+'회 (UTC 기준)':'키 연결 정상 · 무료 요청 한도 정보 미제공'}
 function aiAdminPane(head){
- const box=document.createElement('section');box.className='card ai-admin';box.innerHTML='<div class="eyebrow">MIMS AI / FIRESTORE DIRECT</div><h2>공용 OpenRouter 및 토큰 관리</h2><p class="ai-privacy"><b>주의:</b> 서버 없는 방식입니다. 승인된 회원이 키를 읽으면 복사하여 MIMS 외부에서 사용할 수 있습니다. 전용 키를 만들고 OpenRouter의 지출 한도를 설정하세요. 사이트에서는 정상 응답을 받은 뒤에만 토큰이 차감됩니다. 별도 서버가 없어 외부 API 사용을 강제 검증할 수 없습니다.</p><form id="aiKeyForm"><label>키 적용 범위</label><select id="aiScope"><option value="shared">전체 모델 공통 키</option>'+aiOptions('')+'</select><label>OpenRouter API 키</label><input id="aiKeyInput" type="password" autocomplete="off" spellcheck="false" placeholder="sk-or-v1-…" maxlength="220"><label>기본 모델</label><select id="aiModelInput">'+aiOptions(aiChoice)+'</select><label class="row ai-consent"><input type="checkbox" id="aiEnabled"> 승인 회원 공용 AI 활성화 (키 노출 및 외부 사용 위험 이해)</label><div class="row wrap" style="margin-top:12px"><button class="primary" type="submit">Firebase에 저장</button><button id="aiKeyDelete" type="button" class="danger">선택 키 제거</button><button id="aiQuotaCheck" type="button">연결·한도 확인</button><button id="aiProbe" type="button">실제 모델 연결 진단</button><button id="aiKeyCatalog" type="button">키별 사용 가능 모델 확인</button><a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer">키 발급 ↗</a></div><p id="aiKeyStatus" role="status" class="muted"></p></form><hr><h2>AI 토큰 지급·회수 <span class="ai-root-tag">ROOT ONLY</span></h2><p class="muted">출석 포인트와 별개. 최초 0T이며 관리자 본인도 지급받아야 합니다. 정상 응답 이후 차감됩니다. 이전 버전 거래는 기존 환급 규칙을 따릅니다.</p><form id="aiGrantForm"><label>대상</label><select name="target" required></select><label>수량 (양수 지급 / 음수 회수)</label><input name="amount" type="number" min="-100000" max="100000" step="1" required placeholder="예: 100"><button type="submit" class="primary" style="margin-top:12px">토큰 반영</button><p id="aiGrantStatus" role="status" class="muted"></p></form>';
- head.after(box);const form=box.querySelector('#aiKeyForm'),status=box.querySelector('#aiKeyStatus'),input=box.querySelector('#aiKeyInput'),model=box.querySelector('#aiModelInput'),scope=box.querySelector('#aiScope'),enabled=box.querySelector('#aiEnabled'),epoch=S.epoch;
- const live=()=>epoch===S.epoch&&box.isConnected&&admin()&&approved();
- async function refresh(){try{const v=await aiApi('/status');if(live()){status.textContent=(v.enabled?'공용 AI 활성화':'공용 AI 비활성화')+' · 공통 키 '+(v.shared?'등록':'미등록')+' · 모델별 키 '+(v.overrides||[]).length+'개';enabled.checked=v.enabled;if(AI_MODELS.some(x=>x[0]===v.model))model.value=v.model}}catch(e){if(live())status.textContent=e.message}}
- refresh();
- form.onsubmit=safe(async e=>{e.preventDefault();const key=input.value.trim(),b=form.querySelector('[type=submit]');if(key&&!/^sk-or-v1-[A-Za-z0-9_-]{20,200}$/.test(key))throw Error('OpenRouter 키 형식을 확인하세요.');if(enabled.checked&&!confirm('승인된 회원에게 API 키가 전달되며 외부 사용을 차단할 수 없습니다. 공용 AI를 활성화할까요?'))return;b.disabled=true;try{await refreshIdentity();if(!live())return;await aiApi('/config','PUT',{key,model:model.value,scope:scope.value,enabled:enabled.checked});input.value='';await refresh();toast('Firebase 설정 저장 완료')}finally{input.value='';b.disabled=false}});
- box.querySelector('#aiKeyDelete').onclick=safe(async()=>{if(!confirm('선택한 키를 제거할까요? 이미 복사된 키는 OpenRouter에서 폐기해야 합니다.'))return;await refreshIdentity();if(!live())return;await aiApi('/config','DELETE',{scope:scope.value,model:model.value,enabled:enabled.checked});await refresh()});
- box.querySelector('#aiQuotaCheck').onclick=safe(async()=>{await refreshIdentity();if(live()){const v=await aiQuota(scope.value);if(live())status.textContent=aiQuotaLabel(v)}});
- box.querySelector('#aiKeyCatalog').onclick=safe(async()=>{const btn=box.querySelector('#aiKeyCatalog');btn.disabled=true;try{await refreshIdentity();if(!live())return;const cfg=await aiApi('/status'),scopes=[...(cfg.shared?['shared']:[]),...(cfg.overrides||[])],lines=[];for(const scopeId of scopes){if(!live())return;status.textContent='키별 모델 확인 중 '+(lines.length+1)+'/'+scopes.length;const key=await rpc('ai_admin_key',{scope:scopeId});if(!key)continue;const allowed=await aiEligibleModels(key).catch(()=>null);lines.push((scopeId==='shared'?'공통 키':scopeId)+' : '+(allowed?AI_MODELS.filter(x=>allowed.has(x[0])).map(x=>x[1]).join(', ')||'지원 모델 없음':'조회 실패'))}if(live())status.textContent=lines.join(' / ')||'등록된 키 없음'}finally{btn.disabled=false}});
- box.querySelector('#aiProbe').onclick=safe(async()=>{if(!confirm('선택한 기본 모델에 공개 테스트 문장 OK를 보냅니다. OpenRouter 무료 요청 1회가 사용될 수 있습니다. 진행할까요?'))return;const button=box.querySelector('#aiProbe'),id=model.value;button.disabled=true;try{await refreshIdentity();if(!live())return;const cfg=await aiApi('/status');const key=await rpc('ai_admin_key',{scope:cfg.overrides?.includes(id)?id:'shared'});if(!key)throw Error('선택 모델에 등록된 키가 없습니다.');status.textContent='실제 API 진단 중 · '+id;const response=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',credentials:'omit',signal:AbortSignal.timeout(60000),headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({model:id,messages:[{role:'user',content:'Reply with OK only.'}],provider:aiPublicProvider()})});const v=await response.json().catch(()=>null);if(!live())return;const msg=String(v?.error?.message||'').replace(/sk-or-v1-[A-Za-z0-9_-]+/g,'[키 숨김]').slice(0,600);status.textContent=response.ok&&v?.choices?.[0]?.message?.content?'최소 요청 성공 · 실제 응답 모델 '+String(v.model||'미표시')+' · MIMS 토큰 차감 없음':'실제 API HTTP '+response.status+' · '+(msg||'응답 없음')+' · MIMS 토큰 차감 없음';}finally{button.disabled=false}});
- const grant=box.querySelector('#aiGrantForm');if(!root()){grant.replaceWith(aiEl('p','ai-root-notice','ROOT 전용 · 일반 관리자는 AI 토큰을 지급하거나 회수할 수 없습니다.'));return}const target=grant.elements.target;
- for(const member of S.members.filter(x=>x.status==='approved')){const opt=document.createElement('option');opt.value=member.id;opt.textContent=member.nickname+' · '+member.role.toUpperCase();target.append(opt)}
- grant.onsubmit=safe(async e=>{e.preventDefault();if(!root()||!approved())throw Error('ROOT 전용');const amount=Number(grant.elements.amount.value),id=target.value;if(!id||!Number.isSafeInteger(amount)||!amount||Math.abs(amount)>100000)throw Error('수량 확인');if(!confirm('선택 구성원의 AI 토큰을 '+(amount>0?'+':'')+amount+'T 변경할까요?'))return;const b=grant.querySelector('[type=submit]');b.disabled=true;try{await refreshIdentity();if(!live()||!root())throw Error('ROOT 권한이 필요합니다.');const r=await aiApi('/grant','POST',{target:id,amount});if(live()){box.querySelector('#aiGrantStatus').textContent='처리 완료 · 대상 잔액 '+r.balance+'T';grant.elements.amount.value=''}}finally{b.disabled=false}});
+ const box=document.createElement('section');box.className='card ai-admin';
+ box.innerHTML='<div class="eyebrow">MIMS AI / SECURE RELAY V9</div><h2>서버 AI 관리</h2><p class="muted">API 키는 Render 환경 변수에서만 관리됩니다. 브라우저에는 전달되지 않습니다.</p><button id="aiRelayCheck">서버 연결 확인</button><p id="aiKeyStatus" role="status"></p><hr><h2>AI 토큰 지급·회수 · ROOT ONLY</h2><form id="aiGrantForm"><label>대상</label><select name="target" required></select><label>수량 (양수 지급 / 음수 회수)</label><input name="amount" type="number" min="-100000" max="100000" step="1" required><button class="primary" type="submit">토큰 반영</button><p id="aiGrantStatus" role="status"></p></form>';
+ head.after(box);const epoch=S.epoch,live=()=>epoch===S.epoch&&box.isConnected&&admin()&&approved();
+ const status=box.querySelector('#aiKeyStatus'),grant=box.querySelector('#aiGrantForm');
+ const refresh=async()=>{try{const v=await aiApi('/status');if(live())status.textContent=v.enabled?'Render 인증 성공 · AI 활성화':'Render 인증 성공 · AI 비활성화'}catch(e){if(live())status.textContent=e.message}};
+ box.querySelector('#aiRelayCheck').onclick=safe(refresh);refresh();
+ if(!root()){grant.replaceWith(aiEl('p','ai-root-notice','ROOT 전용'));return}
+ for(const m of S.members.filter(x=>x.status==='approved')){const o=document.createElement('option');o.value=m.id;o.textContent=m.nickname;grant.elements.target.append(o)}
+ grant.onsubmit=safe(async e=>{e.preventDefault();if(!live()||!root())throw Error('ROOT 전용');const target=grant.elements.target.value,amount=Number(grant.elements.amount.value);if(!target||!Number.isSafeInteger(amount)||!amount||Math.abs(amount)>100000)throw Error('수량 확인');if(!confirm(amount+'T 변경할까요?'))return;const b=grant.querySelector('button');b.disabled=true;try{const v=await aiApi('/grant','POST',{target,amount});if(live()){box.querySelector('#aiGrantStatus').textContent='처리 완료 · '+v.balance+'T';grant.elements.amount.value=''}}finally{b.disabled=false}});
 }
 async function aiFromChat(c){
  if(c!==chatState||!c.ready||!approved()||!([1,2,3,4,5].includes(Number(c.cid))))throw Error('일반 채널에서만 사용할 수 있습니다.');
@@ -743,7 +684,7 @@ async function aiToolsPage(){
   const count=()=>{$('#aiCount').textContent=input.value.length+' / 10000자';$('#aiConsent').checked=false};input.addEventListener('input',count);count();
   document.querySelectorAll('[data-ai-task]').forEach(b=>b.onclick=()=>{task=b.dataset.aiTask;document.querySelectorAll('[data-ai-task]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)))});
   $('#aiClear').onclick=()=>{input.value='';count()};$('#aiLocalSummary').onclick=()=>{if(aiAbort)return;const lines=input.value.split(/\n+|(?<=[.!?。])\s+/).map(x=>x.trim()).filter(Boolean);if(!lines.length){toast('자료를 입력하세요.',true);return}const pick=lines.filter(x=>/결정|하기로|해야|기한|까지|회의|일정|담당|완료|예정/.test(x));answer='[로컬 규칙 기반 핵심 문장 추출 · AI 요약 아님]\n'+(pick.length?pick:lines).slice(0,12).map(x=>'• '+x).join('\n');out.textContent=answer;status.textContent='외부 전송 없음 · 원문 일부 추출';copy.disabled=false};copy.onclick=safe(async()=>{if(answer){await navigator.clipboard.writeText(answer);toast('결과 복사 완료')}});
-  stop.onclick=()=>{aiCancel('manual');status.textContent='대기 중단 · 응답 전이라면 토큰 차감 없음.'};
+  stop.onclick=()=>{aiCancel('manual');status.textContent='대기 중단 · 서버 처리가 계속될 수 있으니 거래 내역에서 잔액을 확인하세요.'};
   form.onsubmit=async e=>{e.preventDefault();if(!live()||!available||aiJob||aiAbort||run.disabled||!$('#aiConsent').checked)return;const text=input.value.trim(),publicOnly=true;if(fromChat){toast('내부 채팅은 로컬 핵심 문장 추출만 가능합니다.',true);return}if(publicOnly&&!confirm('이 내용은 공개 자료 또는 가상 예시이며 개인정보와 내부 채팅이 없습니까? 제공자가 자료를 저장하거나 학습에 사용할 수 있습니다.'))return;if(!text){toast('분석 자료를 입력하세요.',true);return}const selection=aiSelection();if(selection.searchMode!=='off'&&!aiResearchConfirm(selection.searchMode,selection.searchQuery))return;aiToolResult={question:text,task,answer:'',error:''};await aiRunJob('tools',task,aiToolResult,selection)};
   function syncTool(event){if(!live())return;running=!!aiJob;controls.paint();stop.disabled=!aiJob||aiJob.committing||aiJob.controller.signal.aborted;input.readOnly=running;
    const record=aiToolResult;if(!record||fromChat)return;
@@ -1047,7 +988,7 @@ async function aiConversationPage(){
  $('#aiDeleteSession').onclick=safe(async()=>{if(aiJob||!confirm('현재 대화를 삭제할까요?'))return;aiSessionDelete();await go('ai')});
  document.querySelectorAll('[data-ai-suggest]').forEach(b=>b.onclick=()=>{if(busy)return;input.value=b.dataset.aiSuggest;count();input.focus()});
  input.addEventListener('input',count);input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();if(!send.disabled)form.requestSubmit()}});
- stop.onclick=()=>{aiCancel('manual');status.textContent='대기 중단 · 응답 전이라면 토큰 차감 없음.'};
+ stop.onclick=()=>{aiCancel('manual');status.textContent='대기 중단 · 서버 처리가 계속될 수 있으니 거래 내역에서 잔액을 확인하세요.'};
  async function run(question,retry=false){
   if(!live()||busy||aiJob||aiAbort||!available||!consent.checked||!question.trim()||question.length>4000)return;if(!aiReady||!aiModelReady()||aiPending||aiBalance<aiPrice()){toast('공용 키 설정과 AI 토큰 잔액을 확인하세요.',true);return}
   const selection=aiSelection();if(selection.searchMode!=='off'&&!aiResearchConfirm(selection.searchMode,selection.searchQuery))return;$('#aiSearchTurns').value='';const context=aiContext(question,retry?aiChats.slice(0,-1):aiChats),turn={question,answer:'',error:'',model:''};aiChats.push(turn);aiSessionSave();if(aiChats.length>50)aiChats.shift();aiDraft='';input.value='';await aiRunJob('conversation','conversation',turn,selection,context)
@@ -1115,4 +1056,4 @@ function uxAfterPage(p){
  }
 }
 
-(async()=>{try{await import('./firebase-adapter.js?v=19');S.db=window.MIMS_FIREBASE;const {data}=await S.db.auth.getSession();if(data.session)await S.db.ensureProfile();await syncAuth()}catch(e){gate('<h2>Firebase 연결 오류</h2><p>'+esc(e.message)+'</p><button onclick="location.reload()">다시 시도</button>')}})();
+(async()=>{try{await import('./firebase-adapter.js?v=20');S.db=window.MIMS_FIREBASE;const {data}=await S.db.auth.getSession();if(data.session)await S.db.ensureProfile();await syncAuth()}catch(e){gate('<h2>Firebase 연결 오류</h2><p>'+esc(e.message)+'</p><button onclick="location.reload()">다시 시도</button>')}})();

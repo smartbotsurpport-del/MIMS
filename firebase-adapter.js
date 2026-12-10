@@ -45,22 +45,7 @@ const M=(id)=>D('channels',currentChannel,'messages',id);
 const validMedia=v=>typeof v==='string'&&v.length<=220000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(v);
 const mediaRef=(cid,mid)=>D('channels',cid,'media',mid);
 
-const aiIds={'nvidia/nemotron-3-ultra-550b-a55b:free':'ultra','nvidia/nemotron-3.5-super-vl:free':'super-vl','google/gemma-4-31b-it:free':'gemma','nvidia/nemotron-3.5-lightning:free':'lightning','google/gemma-4-26b-a4b-it:free':'gemma26','nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free':'nano-omni'};
-const aiDefault=()=>({enabled:false,shared:false,overrides:[],model:'nvidia/nemotron-3.5-super-vl:free'});
-const aiCfg=()=>D('ai_client_config','main'),aiW=u=>D('ai_wallets',u),aiK=m=>D('ai_client_keys',m==='shared'?'shared':aiIds[m]);
-const aiCost=(m,e)=>({'ultra':{xhigh:20,high:15,medium:10},'super-vl':{xhigh:20,high:15,medium:10},gemma:{high:8,medium:7,low:6},lightning:{high:5,medium:3,low:1},gemma26:{high:8,medium:7,low:6},'nano-omni':{high:5,medium:3,low:1}}[aiIds[m]]?.[e]||0);
-async function aiChange(target,delta,kind,model='',effort=''){
- const actor=uid(),id=crypto.randomUUID(),ref=aiW(target);
- return runTransaction(db,async t=>{
-  if(uid()!==actor)throw Error('로그인 변경');
-  const snap=await t.get(ref),old=snap.exists()?snap.data().balance:0,next=old+delta;
-  if(!Number.isSafeInteger(next)||next<0||next>1000000)throw Error(next<0?'AI 토큰 부족':'잔액 범위 초과');
-  t.set(ref,{balance:next,last_id:id,last_delta:delta,last_kind:kind,last_model:model,last_effort:effort,last_actor:actor,updated_at:stamp()});
-  t.set(D('ai_wallets',target,'transactions',id),{delta,kind,model,effort,actor,at:stamp()});
-  return {balance:next,id};
- });
-}
-
+const aiW=u=>D('ai_wallets',u);
 function communityId(id){if(!Number.isSafeInteger(id)||id<=0)throw Error('게시글 번호 오류');return id}
 const postRef=id=>D('posts',communityId(id)),postMedia=id=>D('post_media',communityId(id));
 function communityFields(title,body,category,images,pinned){title=String(title||'').trim();body=String(body||'').trim();if(!title||title.length>120||body.length>4000||!['general','question','share','showcase','important','event','update'].includes(category)||!Array.isArray(images)||images.length>3||!images.every(validMedia)||typeof pinned!=='boolean')throw Error('게시글 또는 첨부 형식을 확인하세요.');return {title,body,category,pinned,image_count:images.length}}
@@ -92,20 +77,7 @@ const handlers={
  async community_comment({id,cid,body,remove=false}){communityId(id);const actor=uid();if(cid!=null&&!/^[a-f0-9-]{36}$/.test(cid))throw Error('댓글 번호 오류');const ref=D('posts',id,'comments',cid||crypto.randomUUID());if(remove){if(!cid)throw Error('댓글 번호 오류');await deleteDoc(ref);return true}body=String(body||'').trim();if(!body||body.length>1000)throw Error('댓글은 1~1000자입니다.');if(cid)await updateDoc(ref,{body,edited_at:stamp()});else await setDoc(ref,{author:actor,body,created_at:stamp(),edited_at:null});return true},
  async community_like({id}){communityId(id);const ref=D('posts',id,'likes',uid());return runTransaction(db,async t=>{const snap=await t.get(ref);if(snap.exists()){t.delete(ref);return false}t.set(ref,{created_at:stamp()});return true})},
 
- async ai_status(){const c=await get(aiCfg())||aiDefault();return {...c,version:73,configured:c.enabled&&(c.shared||c.overrides.length>0)}},
- async ai_wallet(){const u=uid(),w=await get(aiW(u));const history=await all(C('ai_wallets',u,'transactions'),orderBy('at','desc'),limit(30));return {balance:w?.balance||0,pending:false,history:history.map(x=>({delta:x.delta,at:x.at,reason:x.kind==='refund'?'AI 실패 환급':['spend','success'].includes(x.kind)?'AI 질문 · '+x.model+' / '+x.effort:x.delta>0?'관리자 지급':'관리자 회수'}))}},
- async ai_grant({target,amount}){const profile=await own();if(profile?.status!=='approved'||profile.role!=='root')throw Error('AI 토큰 지급·회수는 ROOT 전용입니다.');if(typeof target!=='string'||!Number.isSafeInteger(amount)||!amount||Math.abs(amount)>100000)throw Error('수량 확인');return aiChange(target,amount,'grant')},
- async ai_config({key,scope='shared',model,enabled,remove=false}){if(!isAdmin(await own()))throw Error('관리자 전용');if(scope!=='shared'&&!Object.hasOwn(aiIds,scope))throw Error('모델 범위 오류');if(!Object.hasOwn(aiIds,model)||typeof enabled!=='boolean')throw Error('설정 오류');if(key&&!/^sk-or-v1-[A-Za-z0-9_-]{20,200}$/.test(key))throw Error('키 형식 오류');
-  await runTransaction(db,async t=>{const snap=await t.get(aiCfg()),c=snap.exists()?snap.data():aiDefault();let next={...c,model,enabled};if(remove){t.delete(aiK(scope));if(scope==='shared')next.shared=false;else next.overrides=next.overrides.filter(m=>m!==scope)}else if(key){t.set(aiK(scope),{key});if(scope==='shared')next.shared=true;else next.overrides=[...new Set([...next.overrides,scope])]}if(!next.shared&&!next.overrides.length)next.enabled=false;t.set(aiCfg(),next)});return true},
- async ai_admin_key({scope='shared'}){if(!isAdmin(await own()))throw Error('관리자 전용');if(scope!=='shared'&&!Object.hasOwn(aiIds,scope))throw Error('모델 범위 오류');return (await get(aiK(scope)))?.key||null},
- async ai_prepare({model,effort,scope:preferred}){const u=uid(),cost=aiCost(model,effort),[c,w]=await Promise.all([get(aiCfg()),get(aiW(u))]);if(!c?.enabled||!cost||(!c.shared&&!c.overrides.includes(model)))throw Error('선택 모델 공용 키 미등록');if((w?.balance||0)<cost)throw Error('AI 토큰 부족');const scope=preferred||(c.overrides.includes(model)?model:'shared');if(!(scope==='shared'&&c.shared)&&!(scope===model&&c.overrides.includes(model)))throw Error('선택 키 미등록');const k=await get(aiK(scope));if(!k?.key)throw Error('공용 키가 없습니다.');return {key:k.key,cost,scope,owner:u,balance:w.balance}},
- async ai_charge_success({model,effort,owner}){if(uid()!==owner)throw Error('로그인 변경');const cost=aiCost(model,effort);if(!cost)throw Error('요금 설정 오류');const charge=await aiChange(owner,-cost,'success',model,effort);return {...charge,cost}},
- async ai_spend({model,effort}){const c=await get(aiCfg()),cost=aiCost(model,effort);if(!c?.enabled||!cost||(!c.shared&&!c.overrides.includes(model)))throw Error('선택 모델의 공용 키가 활성화되지 않았습니다.');const charge=await aiChange(uid(),-cost,'spend',model,effort);return {...charge,cost,scope:c.overrides.includes(model)?model:'shared'}},
- async ai_refund({id,owner}){if(typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id)||uid()!==owner)throw Error('환급 요청 오류');const actor=uid(),ref=aiW(actor),origin=D('ai_wallets',actor,'transactions',id),refund=D('ai_wallets',actor,'transactions','r-'+id);
-  return runTransaction(db,async t=>{if(uid()!==actor)throw Error('로그인 변경');const [w,o,r]=await Promise.all([t.get(ref),t.get(origin),t.get(refund)]);if(!w.exists()||!o.exists())throw Error('원래 거래 없음');if(r.exists())return {balance:w.data().balance,already:true};const l=o.data(),delta=-l.delta,next=w.data().balance+delta;if(l.kind!=='spend'||l.actor!==actor||!Number.isSafeInteger(delta)||delta<=0||next>1000000)throw Error('환급할 수 없는 거래');t.set(ref,{balance:next,last_id:'r-'+id,last_delta:delta,last_kind:'refund',last_model:l.model,last_effort:l.effort,last_actor:actor,updated_at:stamp(),refund_of:id});t.set(refund,{delta,kind:'refund',model:l.model,effort:l.effort,actor,at:stamp(),refund_of:id});return {balance:next,already:false}});
- },
- async ai_get_key({scope}){if(scope!=='shared'&&!Object.hasOwn(aiIds,scope))throw Error('모델 범위 오류');const value=await get(aiK(scope));if(!value?.key)throw Error('공용 API 키가 없습니다. 관리자에게 문의하세요.');return value.key},
-
+ async ai_wallet(){const u=uid(),w=await get(aiW(u));return {balance:w?.balance||0}},
  async read_chat_image({cid,mid}){const v=await get(mediaRef(cid,mid));return v&&validMedia(v.data)?v.data:null},
  async read_archive_image({generation}){if(![1,2,3,4].includes(generation))throw Error('잘못된 기록');const v=await get(D('leader_media',generation));return v&&validMedia(v.data)?v.data:null},
  async save_archive_image({generation,image}){const p=await own();if(p?.role!=='root'||p?.status!=='approved')throw Error('ROOT 전용 기능');if(![1,2,3,4].includes(generation)||!validMedia(image))throw Error('이미지 형식 또는 크기 오류');await setDoc(D('leader_media',generation),{data:image,updated_by:uid(),updated_at:stamp()})},
