@@ -162,7 +162,7 @@ service cloud.firestore {
    allow create: if signed() && u==uid() && validProfile(request.resource.data) && request.resource.data.id==u && request.resource.data.role=='member' && request.resource.data.status=='pending' && request.resource.data.points==0 && request.resource.data.last_day==-1 && request.resource.data.joined_at==request.time && !request.resource.data.keys().hasAny(['invite_id']);
    allow update: if signed() && validProfile(request.resource.data) && (
     (root() && u!=uid() && resource.data.role!='root' && changed(['role','status']) && request.resource.data.role in ['member','admin'])
-    || (active() && admin() && resource.data.status=='approved' && changed(['points']) && request.resource.data.points-resource.data.points<=10000 && request.resource.data.points-resource.data.points>=-10000)
+    || (active() && admin() && (root() || resource.data.role=='member') && resource.data.status=='approved' && changed(['points']) && request.resource.data.points-resource.data.points<=10000 && request.resource.data.points-resource.data.points>=-10000)
     || (u==uid() && redeem())
     || (active() && u==uid() && changed(['points','last_day']) && resource.data.last_day<day() && request.resource.data.last_day==day() && request.resource.data.points==resource.data.points+10 && !exists(attendpath()) && getAfter(attendpath()).data.user_id==uid())
    );
@@ -210,7 +210,7 @@ service cloud.firestore {
   function chatTimedOut(){return exists(timeoutPath(uid())) && get(timeoutPath(uid())).data.seconds>0 && get(timeoutPath(uid())).data.at+duration.value(get(timeoutPath(uid())).data.seconds,'s')>request.time;}
   function chatSlow(c){return exists(channelConfig(c))?get(channelConfig(c)).data.slow:0;}
   function chatOpen(c){return channel(c) && !chatTimedOut() && (admin() || !exists(channelConfig(c)) || !get(channelConfig(c)).data.locked) && (!exists(channelConfig(c)) || !get(channelConfig(c)).data.get('archived',false));}
-  function chatSendAllowed(c,m){return chatOpen(c) && (admin() || chatSlow(c)==0 || !exists(chatRate(c,uid())) || get(chatRate(c,uid())).data.at+duration.value(chatSlow(c),'s')<=request.time) && getAfter(chatRate(c,uid())).data.at==request.time && string(getAfter(chatRate(c,uid())).data.mid)==m;}
+  function chatSendAllowed(c,m){return chatOpen(c) && (!exists(chatRate(c,uid())) || get(chatRate(c,uid())).data.at+duration.value((admin() || chatSlow(c)==0)?1:chatSlow(c),'s')<=request.time) && getAfter(chatRate(c,uid())).data.at==request.time && string(getAfter(chatRate(c,uid())).data.mid)==m;}
   function mayModerate(u){return active() && admin() && u!=uid() && exists(profile(u)) && get(profile(u)).data.role!='root' && (root() || get(profile(u)).data.role=='member');}
   match /chat_timeouts/{u} {
    allow get: if active() && (u==uid() || admin());
